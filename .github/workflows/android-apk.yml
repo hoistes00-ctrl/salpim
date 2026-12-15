@@ -4,7 +4,7 @@ name: 살핌 안드로이드 앱(APK) 만들기
 # index.html만 바뀐 경우에는 APK를 다시 만들 필요가 없다(앱을 다시 열면 바로 적용).
 on:
   push:
-    branches: [main, 'claude/**']
+    branches: [main]
     paths:
       - 'android/**'
       - '.github/workflows/android-apk.yml'
@@ -73,7 +73,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "$GITHUB_REF_NAME" = "main" ]; then TAG=android-app; TITLE="살핌 안드로이드 앱"; PRE=""; else TAG=android-preview; TITLE="살핌 안드로이드 앱 (시험판)"; PRE="--prerelease"; fi
+          TAG=android-app; TITLE="살핌 안드로이드 앱"
           NOTE="휴대폰에서 Salpim.apk를 받아 설치하세요. 화면 내용은 GitHub Pages에서 바로 불러오므로 index.html이 바뀌어도 다시 설치할 필요가 없습니다. (빌드 ${GITHUB_RUN_NUMBER}, ${GITHUB_SHA::7})"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" out/Salpim.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTE" $PRE
+          gh release create "$TAG" out/Salpim.apk --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTE" --latest

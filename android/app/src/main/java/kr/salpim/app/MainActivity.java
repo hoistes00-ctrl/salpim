@@ -43,6 +43,7 @@ public class MainActivity extends Activity {
     private ViewGroup root;
     private PermissionRequest pendingWebPerm;
     private String watchingRole = "";
+    private Saver saver;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -53,6 +54,7 @@ public class MainActivity extends Activity {
         root.setBackgroundColor(Color.parseColor("#101114"));
         setContentView(root);
         Notifs.ensureChannels(this);
+        saver = new Saver(this);
         makeWebView();
         // 매번 새로 받아오도록 시각을 붙인다(GitHub Pages는 10분 동안 예전 화면을 캐시하기도 함)
         web.loadUrl(HOME + "?app=android&t=" + System.currentTimeMillis());
@@ -199,6 +201,11 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface public String version() { return appVersion(); }
+
+        /** 사진·녹화 저장: 시작 → 조각(base64) 여러 번 → 끝. 실패하면 ''/false */
+        @JavascriptInterface public String saveBegin(String name, String mime) { return saver.begin(name, mime); }
+        @JavascriptInterface public boolean saveChunk(String id, String b64) { return saver.chunk(id, b64); }
+        @JavascriptInterface public boolean saveEnd(String id) { return saver.end(id); }
     }
 
     private void openAppSettings() {

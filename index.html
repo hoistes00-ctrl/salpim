@@ -134,6 +134,12 @@ body.zlock{overflow:hidden}
 .zonebar .row{flex-wrap:wrap}
 .zonebar .row button{flex:1;padding:10px 6px;font-size:13px;min-width:70px}
 
+/* 사진·녹화 */
+.trec{position:absolute;right:8px;bottom:8px;background:var(--bad);color:#fff;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:700;pointer-events:none;font-variant-numeric:tabular-nums}
+.ctrls button.rec,#camRec.rec{background:var(--bad);color:#fff}
+.recnote{margin:10px 14px 0}
+#dim .recon{position:absolute;top:calc(14px + env(safe-area-inset-top));left:16px;font-size:12px;color:#6a2a26}
+
 /* alert */
 .alert{margin:10px 14px 0;padding:12px 14px;border-radius:12px;background:#3a1714;border:1px solid var(--bad);display:flex;gap:10px;align-items:center;animation:pulse 1s ease 3}
 @keyframes pulse{50%{background:#5a1f19}}
@@ -310,6 +316,11 @@ button{-webkit-touch-callout:none}
       <div><b id="statBatt">–</b><span>배터리</span></div>
       <div><b id="statMotion">–</b><span>움직임</span></div>
     </div>
+    <div class="card">
+      <h2>📼 보안캠 녹화 <span class="hint">· 카메라 이름과 날짜·시각이 화면에 함께 찍힙니다</span></h2>
+      <div class="row"><button class="grow" id="camShot">📸 사진 찍기</button><button class="grow" id="camRec">⏺ 녹화 시작</button></div>
+      <p class="hint" id="camRecNote" style="margin:8px 0 0">이 기기에 원본 화질로 저장됩니다(다운로드 폴더). 녹화는 직접 멈출 때까지 계속되고, 30분마다 파일을 나눠 저장합니다. 녹화 중에도 화면 어둡게를 쓸 수 있습니다.</p>
+    </div>
     <button class="primary" id="dimBtn" style="width:100%;margin-bottom:14px">🌙 화면 어둡게 (카메라는 계속 동작)</button>
     <div class="card">
       <h2>최근 움직임 감지</h2>
@@ -328,6 +339,7 @@ button{-webkit-touch-callout:none}
   </div></div>
   <div id="dim" hidden>
     <div class="live"><i></i><span id="dimLive">LIVE</span></div>
+    <div class="recon" id="dimRec" hidden>● 녹화 중</div>
     <div class="clock" id="dimClock">--:--</div>
     <div class="note">카메라 작동 중 · 탭하면 돌아옵니다</div>
   </div>
@@ -372,6 +384,7 @@ button{-webkit-touch-callout:none}
   <p class="hint" id="howlNote" hidden style="margin:10px 14px 0;color:var(--warn)"></p>
   <p class="hint err" id="camAway" hidden style="margin:10px 14px 0"></p>
   <p class="hint" id="camMicOff" hidden style="margin:10px 14px 0"></p>
+  <p class="hint recnote" id="recNote" hidden></p>
   <div class="ctrls">
     <button id="talkBtn" disabled>🎙️ 누르고 있는 동안 말하기</button>
     <button id="listenBtn" class="on"><span class="ic">🔊</span>소리 듣기</button>
@@ -382,6 +395,8 @@ button{-webkit-touch-callout:none}
     <button id="ringBtn"><span class="ic">📢</span>소리 울리기</button>
     <button id="zoneBtn"><span class="ic">🎯</span>감지 영역</button>
     <button id="notiBtn"><span class="ic">🔔</span>알림 켜기</button>
+    <button id="shotBtn"><span class="ic">📸</span>사진 찍기</button>
+    <button id="recBtn"><span class="ic">⏺</span><span class="lb">녹화 시작</span></button>
   </div>
   <div class="wrap" style="padding-top:0">
     <div class="card">
@@ -469,7 +484,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.15-4';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.15-5';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -638,6 +653,167 @@ const hhmmss = t => { const d = new Date(t); return hhmm(t) + ':' + pad(d.getSec
 const KIND = { motion: '🏃 움직임 감지' };
 const MAX_CAMS = 6;     // 한 화면에서 함께 볼 수 있는 카메라 수
 const MAX_SAVED = 12;  // 보는 기기에 기억해 두는 카메라 수 (이 중에서 골라 연결)
+/* ---------- 사진·녹화 (보안캠용) ----------
+   보이는 영상을 캔버스에 옮겨 그리면서 왼쪽 아래에 '카메라 이름 · 날짜 · 요일 · 시각'을 찍어 넣는다.
+   사진(JPG)에는 EXIF(찍은 시각·시간대, 카메라 이름)도 넣는다. 영상은 파일 이름에 카메라 이름과 시작 시각을 넣는다.
+   녹화는 사용자가 멈출 때까지 계속하고, 메모리가 넘치지 않게 30분마다 파일을 나눠 저장한다.
+   파일은 브라우저 '다운로드'로 저장된다 (안드로이드: 내 파일 › 다운로드). */
+const REC_SEG_MS = 30 * 60 * 1000, REC_FPS = 24, REC_MAX_SIDE = 1920;
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const WEEK = '일월화수목금토';
+function stampText(name, t) { const d = new Date(t); return `살핌 · ${name} · ${ymd(d)} (${WEEK[d.getDay()]}) ${hhmmss(t)}`; }
+function recFileName(name, t, ext) {
+  const d = new Date(t), safe = String(name || '카메라').replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 24);
+  return `살핌_${safe}_${ymd(d)}_${pad(d.getHours())}-${pad(d.getMinutes())}-${pad(d.getSeconds())}.${ext}`;
+}
+function recSize(v) {   // 영상 크기 그대로, 너무 크면 긴 쪽 1920으로 줄임
+  const k = Math.min(1, REC_MAX_SIDE / Math.max(v.videoWidth, v.videoHeight));
+  return [Math.round(v.videoWidth * k / 2) * 2, Math.round(v.videoHeight * k / 2) * 2];
+}
+function drawFrame(ctx, v, W, H, name, t) {
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
+  if (v.videoWidth && v.readyState >= 2) {
+    const s = Math.min(W / v.videoWidth, H / v.videoHeight), w = v.videoWidth * s, h = v.videoHeight * s;
+    try { ctx.drawImage(v, (W - w) / 2, (H - h) / 2, w, h); } catch {}
+  }
+  const text = stampText(name, t), fs = Math.max(14, Math.round(Math.min(W, H) * 0.035)), p = Math.round(fs * 0.5);
+  ctx.font = `600 ${fs}px system-ui, "Noto Sans KR", sans-serif`; ctx.textBaseline = 'middle';
+  const tw = Math.min(ctx.measureText(text).width, W - p * 4), bh = Math.round(fs * 1.6);
+  ctx.fillStyle = 'rgba(0,0,0,.55)'; ctx.fillRect(p, H - p - bh, tw + p * 2, bh);
+  ctx.fillStyle = '#fff'; ctx.fillText(text, p * 2, H - p - bh / 2, tw);
+}
+async function saveBlob(blob, name) {
+  if (NATIVE?.saveBegin) {   // 설치형 앱: 앱이 '다운로드/살핌' 폴더에 직접 저장 (앱 안 웹화면은 다운로드를 못 함)
+    try {
+      const id = NATIVE.saveBegin(name, blob.type || 'application/octet-stream');
+      if (id) {
+        const step = 768 * 1024;   // 조금씩 나눠 넘긴다(긴 녹화도 메모리가 넘치지 않게)
+        for (let o = 0; o < blob.size; o += step) {
+          const u8 = new Uint8Array(await blob.slice(o, o + step).arrayBuffer());
+          let bin = ''; for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+          if (!NATIVE.saveChunk(id, btoa(bin))) throw new Error('save failed');
+        }
+        if (NATIVE.saveEnd(id)) return;
+      }
+    } catch (e) { console.error(e); }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = name; a.style.display = 'none';
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 120000);
+}
+// JPG에 넣을 EXIF: 찍은 시각(+시간대), 설명(카메라 이름·시각), 만든 앱
+function exifApp1(name, t) {
+  const d = new Date(t), enc = new TextEncoder();
+  const asc = s => { const b = enc.encode(s), o = new Uint8Array(b.length + 1); o.set(b); return o; };
+  const dt = `${d.getFullYear()}:${pad(d.getMonth() + 1)}:${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  const tz = -d.getTimezoneOffset(), off = (tz < 0 ? '-' : '+') + pad(Math.floor(Math.abs(tz) / 60)) + ':' + pad(Math.abs(tz) % 60);
+  const desc = stampText(name, t);
+  const exif = [[0x9003, 2, asc(dt)], [0x9004, 2, asc(dt)], [0x9010, 2, asc(off)], [0x9011, 2, asc(off)]];
+  const ifd0 = [[0x010E, 2, asc(desc)], [0x010F, 2, asc('Salpim')], [0x0110, 2, asc('Salpim monitor')],
+    [0x0131, 2, asc('Salpim ' + APP_VER)], [0x0132, 2, asc(dt)], [0x8769, 4, new Uint8Array(4)]];
+  const size = es => 2 + es.length * 12 + 4 + es.reduce((n, e) => n + (e[2].length > 4 ? e[2].length + (e[2].length & 1) : 0), 0);
+  const exifAt = 8 + size(ifd0), len = exifAt + size(exif);
+  new DataView(ifd0[5][2].buffer).setUint32(0, exifAt, true);
+  const u8 = new Uint8Array(len), dv = new DataView(u8.buffer);
+  u8.set([0x49, 0x49, 0x2A, 0, 8, 0, 0, 0]);   // 리틀 엔디언 TIFF, 첫 IFD는 8번째 바이트
+  const write = (es, at) => {
+    let data = at + 2 + es.length * 12 + 4;
+    dv.setUint16(at, es.length, true);
+    es.forEach(([tag, type, b], i) => {
+      const o = at + 2 + i * 12;
+      dv.setUint16(o, tag, true); dv.setUint16(o + 2, type, true); dv.setUint32(o + 4, type === 4 ? 1 : b.length, true);
+      if (b.length <= 4) u8.set(b, o + 8);
+      else { dv.setUint32(o + 8, data, true); u8.set(b, data); data += b.length + (b.length & 1); }
+    });
+  };
+  write(ifd0, 8); write(exif, exifAt);
+  const app = new Uint8Array(4 + 6 + len);
+  app.set([0xFF, 0xE1, (app.length - 2) >> 8, (app.length - 2) & 255, 0x45, 0x78, 0x69, 0x66, 0, 0]); app.set(u8, 10);
+  return app;
+}
+async function withExif(blob, name, t) {
+  const b = new Uint8Array(await blob.arrayBuffer());
+  if (b[0] !== 0xFF || b[1] !== 0xD8) return blob;
+  let rest = 2;
+  if (b[2] === 0xFF && b[3] === 0xE0) rest = 4 + ((b[4] << 8) | b[5]);   // JFIF 머리는 빼고 EXIF로 대신
+  return new Blob([b.subarray(0, 2), exifApp1(name, t), b.subarray(rest)], { type: 'image/jpeg' });
+}
+const Rec = {
+  ac: null,
+  canVideo() { return typeof MediaRecorder !== 'undefined' && !!HTMLCanvasElement.prototype.captureStream; },
+  mime() {   // 갤러리에서 바로 열리는 MP4(H.264)를 먼저, 안 되면 WebM
+    if (this._mime !== undefined) return this._mime;
+    const list = ['video/mp4;codecs=avc1.42E01F,mp4a.40.2', 'video/mp4;codecs=avc1,mp4a.40.2', 'video/mp4;codecs=avc1,opus', 'video/mp4',
+      'video/webm;codecs=vp9,opus', 'video/webm;codecs=vp8,opus', 'video/webm'];
+    return (this._mime = list.find(m => { try { return MediaRecorder.isTypeSupported(m); } catch { return false; } }) || '');
+  },
+  async photo(video, name) {
+    if (!video?.videoWidth) throw new Error('noframe');
+    const t = Date.now(), [W, H] = recSize(video), cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    drawFrame(cv.getContext('2d'), video, W, H, name, t);
+    const jpg = await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.92));
+    if (!jpg) throw new Error('encode');
+    const file = recFileName(name, t, 'jpg');
+    saveBlob(await withExif(jpg, name, t), file);
+    return file;
+  },
+  // 녹화 시작. getName은 그때그때 카메라 이름(도중에 바뀌면 바뀐 이름으로 찍힘), onSaved(파일 이름)는 파일이 저장될 때마다
+  start(video, getName, onSaved) {
+    if (!this.canVideo()) throw new Error('unsupported');
+    if (!video?.videoWidth) throw new Error('noframe');
+    const [W, H] = recSize(video), cv = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+    const r = { video, getName, onSaved, cv, ctx: cv.getContext('2d'), t0: Date.now(), stopped: false, audioKey: '', node: null, seg: null };
+    r.out = cv.captureStream(REC_FPS);
+    try {   // 소리: 영상 쪽 소리 트랙을 이어 붙인다 (재연결·마이크 전환으로 트랙이 바뀌면 다시 잇는다)
+      this.ac = this.ac || new AudioContext(); this.ac.resume?.();
+      r.dest = this.ac.createMediaStreamDestination();
+      r.out.addTrack(r.dest.stream.getAudioTracks()[0]);
+    } catch { r.dest = null; }
+    r.draw = () => {
+      if (r.stopped) return;
+      const now = Date.now();
+      drawFrame(r.ctx, video, W, H, getName(), now);
+      const s = video.srcObject, at = s?.getAudioTracks?.().filter(x => x.readyState === 'live') || [], key = at.map(x => x.id).join();
+      if (r.dest && key !== r.audioKey) {
+        r.audioKey = key;
+        try { r.node?.disconnect(); } catch {} r.node = null;
+        if (at.length) try { r.node = this.ac.createMediaStreamSource(new MediaStream(at)); r.node.connect(r.dest); } catch {}
+      }
+      if (now - r.seg.t0 >= REC_SEG_MS) { const old = r.seg; this.segment(r); old.mr.stop(); }   // 30분마다 파일 나누기
+    };
+    this.segment(r);
+    r.draw();
+    r.timer = setInterval(r.draw, 1000 / REC_FPS);
+    return r;
+  },
+  segment(r) {
+    const mime = this.mime(), opt = { videoBitsPerSecond: 2_500_000 };
+    if (mime) opt.mimeType = mime;
+    const mr = new MediaRecorder(r.out, opt), seg = { mr, chunks: [], t0: Date.now(), name: r.getName() };
+    mr.ondataavailable = e => { if (e.data?.size) seg.chunks.push(e.data); };
+    mr.onstop = () => {
+      const type = mr.mimeType || mime || 'video/webm', file = recFileName(seg.name, seg.t0, /mp4/.test(type) ? 'mp4' : 'webm');
+      if (seg.chunks.length) { saveBlob(new Blob(seg.chunks, { type: type.split(';')[0] }), file); r.onSaved?.(file); }
+      if (r.stopped && r.seg === seg) { r.out.getTracks().forEach(x => x.stop()); try { r.node?.disconnect(); } catch {} }
+    };
+    mr.start(1000);
+    r.seg = seg;
+  },
+  stop(r) {
+    if (!r || r.stopped) return;
+    r.stopped = true; clearInterval(r.timer);
+    try { r.seg.mr.stop(); } catch {}
+  },
+  elapsed(r) { const s = Math.floor((Date.now() - r.t0) / 1000); return (s >= 3600 ? Math.floor(s / 3600) + ':' : '') + pad(Math.floor(s / 60) % 60) + ':' + pad(s % 60); },
+  errText(e) {
+    return e?.message === 'noframe' ? '아직 영상이 들어오지 않았습니다. 화면이 보이면 다시 눌러 주세요.'
+      : e?.message === 'unsupported' ? '이 브라우저는 영상 녹화를 지원하지 않습니다. 크롬 최신 버전을 쓰세요.'
+      : '저장하지 못했습니다 (' + (e?.name || e?.message || e) + ')';
+  },
+};
 // 보는 기기에 저장된 카메라 코드 목록 (예전 버전의 한 대짜리 저장값도 이어받음)
 function savedViewCodes() {
   let list = store.get('viewCodes', null);
@@ -1308,7 +1484,30 @@ const Cam = {
     this.dimTimer = setTimeout(() => { if (this.running && !this.zoneEdit) $('#dim').hidden = false; }, 60000);
   },
 
+  /* ---- 사진·녹화 (이 기기에 원본 화질로 저장) ---- */
+  recNote(t, bad) { const n = $('#camRecNote'); n.textContent = t; n.classList.toggle('err', !!bad); },
+  async shot() {
+    try { const f = await Rec.photo($('#camVideo'), this.name()); this.recNote('📸 사진을 저장했습니다: ' + f); }
+    catch (e) { this.recNote(Rec.errText(e), true); }
+  },
+  toggleRec() {
+    if (this.rec) { Rec.stop(this.rec); this.rec = null; this.renderRec(); return; }
+    try {
+      this.rec = Rec.start($('#camVideo'), () => this.name(), f => this.recNote('💾 영상을 저장했습니다: ' + f));
+      this.recNote('⏺ 녹화 중입니다. 멈추려면 다시 누르세요.');
+    } catch (e) { this.rec = null; this.recNote(Rec.errText(e), true); }
+    this.renderRec();
+  },
+  renderRec() {
+    const b = $('#camRec'), on = !!this.rec;
+    b.classList.toggle('rec', on);
+    b.textContent = on ? '⏹ 녹화 멈추기 ' + Rec.elapsed(this.rec) : '⏺ 녹화 시작';
+    $('#dimRec').hidden = !on;
+    if (on) $('#dimRec').textContent = '● 녹화 중 ' + Rec.elapsed(this.rec);
+  },
+
   stop() {
+    if (this.rec) { Rec.stop(this.rec); this.rec = null; this.renderRec(); }   // 끄기 전에 녹화분을 저장
     this.running = false;
     this.timers.forEach(clearInterval); this.timers = [];
     clearTimeout(this.retryTimer); clearTimeout(this.dimTimer);
@@ -1325,6 +1524,8 @@ const Cam = {
 
 $('#camStop').onclick = () => { if (confirm('카메라를 끌까요?')) Cam.stop(); };
 $('#camFlip').onclick = () => Cam.flip();
+$('#camShot').onclick = () => Cam.shot();
+$('#camRec').onclick = () => Cam.toggleRec();
 $('#camMicSw').onchange = e => Cam.setMic(e.target.checked);
 $('#camZoneBtn').onclick = () => Cam.startZoneEdit();
 // 카메라 기기에서 소리: 켜기/끄기, 소리 고르기(누르면 미리 듣기), 크기
@@ -1433,7 +1634,7 @@ const View = {
     t.innerHTML = '<video autoplay playsinline autopictureinpicture></video><canvas class="tzone"></canvas>'
       + '<div class="tbar"><span class="dot wait"></span><span class="tname"></span><span class="tbadge" hidden></span></div>'
       + '<div class="tmeter"><i></i></div>'
-      + '<div class="tover" hidden></div>'
+      + '<div class="tover" hidden></div><span class="trec" hidden></span>'
       + '<button class="tbtn tren" title="이름 바꾸기">✏️</button><button class="tbtn texp" title="이 카메라만 크게">⤢</button><button class="tbtn tdel" title="목록에서 빼기">✕</button>'
       + '<div class="playover" hidden><button class="primary">▶ 탭해서 보기</button></div>';
     L.tile = t; L.video = t.querySelector('video'); L.$ = s => t.querySelector(s);
@@ -1470,6 +1671,7 @@ const View = {
     const L = this.links.get(code); if (!L) return;
     if (this.zoneEdit?.L === L) this.endZoneEdit();
     if (this._talkL === L && this.talkWant) this.talk(false);
+    if (L.rec) { Rec.stop(L.rec); L.rec = null; }   // 빼기 전에 녹화분을 저장
     L.closed = true; clearTimeout(L.retryTimer);
     try { L.call?.close(); } catch {} try { L.conn?.close(); } catch {}
     L.video.srcObject = null; L.tile.remove();
@@ -1501,7 +1703,38 @@ const View = {
     const L = this.L;
     if (L?.video.srcObject) this.watchHowl(L.video.srcObject); else clearInterval(this.howlTimer);
     $('#selName').textContent = L ? this.camLabel(L) : '';
-    this.applyListen(); this.fillSettings(); this.renderHints(); this.renderTalkBtn(); this.layout(); this.ringState();
+    this.applyListen(); this.fillSettings(); this.renderHints(); this.renderTalkBtn(); this.layout(); this.ringState(); this.renderRec();
+  },
+
+  /* ---- 사진·녹화 (선택한 카메라, 이 기기에 저장) ---- */
+  recNote(t, bad) {
+    const n = $('#recNote'); n.textContent = t; n.hidden = false; n.classList.toggle('err', !!bad);
+    clearTimeout(this.recNoteTimer); this.recNoteTimer = setTimeout(() => { n.hidden = true; }, 12000);
+  },
+  async shot() {
+    const L = this.L; if (!L) return;
+    try { const f = await Rec.photo(L.video, this.camLabel(L)); this.recNote('📸 사진을 저장했습니다: ' + f); }
+    catch (e) { this.recNote(Rec.errText(e), true); }
+  },
+  toggleRec() {
+    const L = this.L; if (!L) return;
+    if (L.rec) { Rec.stop(L.rec); L.rec = null; this.renderRec(); return; }
+    try {
+      L.rec = Rec.start(L.video, () => this.camLabel(L), f => this.recNote('💾 영상을 저장했습니다: ' + f));
+      this.recNote(`⏺ '${this.camLabel(L)}' 녹화를 시작했습니다. 멈추려면 녹화 버튼을 다시 누르세요. 이 화면을 켜 둔 동안 가장 잘 녹화됩니다.`);
+    } catch (e) { L.rec = null; this.recNote(Rec.errText(e), true); }
+    this.renderRec();
+  },
+  renderRec() {
+    for (const L of this.links.values()) {
+      const b = L.$('.trec'); b.hidden = !L.rec;
+      if (L.rec) b.textContent = '● REC ' + Rec.elapsed(L.rec);
+    }
+    const L = this.L, b = $('#recBtn'), on = !!L?.rec;
+    b.classList.toggle('rec', on);
+    b.querySelector('.ic').textContent = on ? '⏹' : '⏺';
+    b.querySelector('.lb').textContent = on ? '녹화 멈추기' : '녹화 시작';
+    $('#shotBtn').disabled = b.disabled = !L;
   },
 
   /* ---- 감지 영역 정하기 (선택한 카메라) ---- */
@@ -2163,6 +2396,7 @@ const View = {
     this.running = false;
     clearInterval(this.watchdog); clearInterval(this.howlTimer); clearTimeout(this.peerRetry);
     for (const L of this.links.values()) {
+      if (L.rec) { Rec.stop(L.rec); L.rec = null; }   // 나가기 전에 녹화분을 저장
       L.closed = true; clearTimeout(L.retryTimer);
       try { L.call?.close(); } catch {} try { L.conn?.close(); } catch {}
       L.video.srcObject = null; L.tile.remove();
@@ -2205,6 +2439,12 @@ $('#brightBtn').onclick = e => { View.bright = !View.bright; e.currentTarget.cla
 $('#pipBtn').onclick = () => View.togglePip();
 // 지킴 소리가 브라우저에 막혔으면 다음 터치 때 다시 시작
 $('#view').addEventListener('pointerdown', () => { if (View.running && !View.keepAlive) View.startKeepAlive(); }, { passive: true });
+$('#shotBtn').onclick = () => View.shot();
+$('#recBtn').onclick = () => View.toggleRec();
+setInterval(() => { if (View.running) View.renderRec(); if (Cam.rec) Cam.renderRec(); }, 1000);   // 녹화 시간 표시
+window.addEventListener('beforeunload', e => {   // 녹화 중에 페이지를 닫으면 녹화분이 사라지므로 한 번 묻는다
+  if (Cam.rec || [...View.links.values()].some(L => L.rec)) { e.preventDefault(); e.returnValue = ''; }
+});
 $('#fsBtn').onclick = () => {
   const st = $('#stage'), v = View.L?.video;
   if (document.fullscreenElement || document.webkitFullscreenElement) { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); return; }
