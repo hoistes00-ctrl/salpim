@@ -255,7 +255,7 @@ button{-webkit-touch-callout:none}
     <ol class="small" style="margin:0;padding-left:18px;color:var(--muted)">
       <li>폴드에서 이 페이지를 열고 <b>카메라로</b>를 누르세요.</li>
       <li>화면의 코드를 플립이나 탭에 입력하거나, <b>링크 보내기</b>로 전달하세요.</li>
-      <li>안드로이드는 크롬, 아이폰·아이패드는 사파리로 열고 카메라·마이크 권한을 허용하세요.</li>
+      <li id="browserTip">안드로이드는 크롬, 아이폰·아이패드는 사파리로 열고 카메라·마이크 권한을 허용하세요.</li>
       <li id="iosTip" hidden>아이폰·아이패드: 사파리 아래 <b>공유 버튼(□↑) → 홈 화면에 추가</b>를 한 뒤 홈 화면 아이콘으로 열면 휴대폰 알림도 받을 수 있습니다.</li>
     </ol>
   </div>
@@ -484,7 +484,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.15-5';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.15-6';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -891,13 +891,17 @@ const IS_BIG = Math.min(screen.width, screen.height) >= 600;
 // 아이폰·아이패드 (요즘 아이패드 사파리는 자신을 Mac이라고 소개하므로 터치 지원으로 구분)
 const IS_IPAD = /iPad/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
 const IS_IOS = IS_IPAD || /iPhone|iPod/.test(navigator.userAgent);
-const IS_STANDALONE = (() => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch { return false; } })();
+const IS_STANDALONE = !!window.SalpimIOS || (() => { try { return matchMedia('(display-mode: standalone)').matches || navigator.standalone === true; } catch { return false; } })();
 // 안드로이드인지: 갤럭시탭 크롬은 PC처럼 보이는 주소 정보를 보내므로 userAgentData.platform을 먼저 본다
 const IS_ANDROID = (navigator.userAgentData?.platform || '') === 'Android' || /Android/i.test(navigator.userAgent);
 const IS_DESKTOP = !IS_ANDROID && !IS_IOS;
-// 설치형 안드로이드 앱(살핌 앱) 안에서 열렸으면 앱이 window.SalpimAndroid를 넣어 준다.
+// 설치형 앱(살핌 앱) 안에서 열렸으면 앱이 window.SalpimAndroid(안드로이드) 또는 window.SalpimIOS(아이폰·아이패드)를 넣어 준다.
 // 화면이 꺼져도 계속 지켜보기·휴대폰 알림·화면 켜 두기를 앱이 대신 맡는다.
-const NATIVE = window.SalpimAndroid || null;
+const NATIVE = window.SalpimAndroid || window.SalpimIOS || null;
+// 아이폰 앱: 앱이 뒤로 가면 아이폰이 카메라를 멈추므로(안드로이드 앱과 다름) 카메라 기기는 화면을 켜 둔 채 앞에 두어야 한다
+const IS_IOS_APP = !!window.SalpimIOS;
+if (IS_IOS_APP) window.addEventListener('salpimresume', () => { if (View.running) View.startKeepAlive(); });
+if (IS_IOS_APP) window.addEventListener('salpimsaved', e => { if (!e.detail?.ok) alert('사진·영상을 저장하지 못했습니다. 설정 › 앱 › 살핌 › 사진에서 추가를 허용해 주세요.'); });
 if (NATIVE && !('wakeLock' in navigator)) {   // 앱 안의 웹 화면에는 화면 꺼짐 방지가 없어 앱 기능으로 대신
   const held = new Set();
   Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
@@ -968,8 +972,10 @@ async function diagnoseMedia(e) {
                 '"권한"에서 카메라와 마이크를 켜거나 "허용"으로 바꾸세요. (또는 크롬 ⋮ › 설정 › 사이트 설정 › 카메라 / 마이크)',
                 '아래 "다시 시도"를 누르세요.'] };
     }
-    return { msg: '크롬 앱 자체에 카메라 권한이 없거나, 폰에서 카메라 접근이 막혀 있을 수 있습니다.',
-      steps: IS_IOS ? [
+    return { msg: IS_IOS_APP ? '살핌 앱에 카메라·마이크 권한이 없습니다.' : '크롬 앱 자체에 카메라 권한이 없거나, 폰에서 카메라 접근이 막혀 있을 수 있습니다.',
+      steps: IS_IOS_APP ? [
+              '아이폰·아이패드 설정 › 앱 › 살핌에서 카메라와 마이크를 켜세요.',
+              '권한을 묻는 창을 그냥 닫았다면 "다시 시도"를 누르고 "허용"을 고르세요.'] : IS_IOS ? [
               '아이폰·아이패드 설정 › 앱 › Safari(또는 Chrome) › 카메라와 마이크를 "허용"으로 바꾸세요.',
               '사파리 주소창의 "가가" 또는 ⓘ 버튼 › 웹 사이트 설정에서 카메라·마이크를 "허용"으로 바꾸세요.',
               '권한을 묻는 창을 그냥 닫았다면 "다시 시도"를 누르고 "허용"을 고르세요.'] : [
@@ -1007,6 +1013,7 @@ function renderDiag(box, d, errName, onRetry) {
 (function home() {
   $('#verNote').textContent = '버전 ' + APP_VER;
   $('#iosTip').hidden = !IS_IOS || IS_STANDALONE;
+  if (NATIVE) $('#browserTip').textContent = '처음 열 때 카메라·마이크 권한을 허용하세요.';
   if (BAD_ORIGIN || inAppBrowser() || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
     diagnoseMedia(null).then(d => renderDiag($('#envWarn'), d, ''));
   } else if (typeof Peer === 'undefined') {
@@ -2471,7 +2478,7 @@ document.addEventListener('visibilitychange', () => {
     if (View.running) View.talk(false);
     // 카메라 기기가 화면을 벗어나면 안드로이드가 카메라를 멈춘다 → 보는 기기에 바로 알림
     // (설치형 앱은 화면이 꺼져도 카메라가 계속 돌기 때문에 알리지 않는다)
-    if (Cam.running && !NATIVE) { Cam.away = true; Cam.broadcast({ t: 'away', on: true }); }
+    if (Cam.running && (!NATIVE || IS_IOS_APP)) { Cam.away = true; Cam.broadcast({ t: 'away', on: true }); }
     return;
   }
   if (Cam.running && Cam.away) { Cam.away = false; Cam.broadcast({ t: 'away', on: false }); }

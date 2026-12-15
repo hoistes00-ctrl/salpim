@@ -1,0 +1,123 @@
+name: 살핌 아이폰 앱 만들기
+
+# 앱은 GitHub Pages의 살핌 화면을 그대로 여는 껍데기라서,
+# index.html만 바뀐 경우에는 앱을 다시 만들 필요가 없다(앱을 다시 열면 바로 적용).
+# - 언제나: 아이폰 앱이 빌드되는지 확인 + 서명 안 된 Salpim.ipa 만들기
+# - main에서: Salpim.ipa를 릴리스 ios-app에 올림 → PC의 Sideloadly 등으로 자기 Apple ID로 서명해 설치(앱스토어 없이)
+# - main에서 + 애플 비밀값이 있으면: 서명해서 App Store Connect에 올림(심사 제출은 하지 않음)
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-app.yml'
+  pull_request:
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-app.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: salpim-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 40
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode 정보
+        run: xcodebuild -version && xcrun --show-sdk-version --sdk iphoneos
+      - name: Xcode 프로젝트 만들기(XcodeGen)
+        run: |
+          brew install xcodegen
+          cd ios && xcodegen generate
+      - name: 빌드 확인(시뮬레이터, 서명 없음)
+        run: |
+          cd ios
+          xcodebuild -project Salpim.xcodeproj -scheme Salpim -configuration Release \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build/sim \
+            CODE_SIGNING_ALLOWED=NO build | tail -40
+          test "${PIPESTATUS[0]}" = 0
+
+      - name: 서명 안 된 Salpim.ipa 만들기(직접 설치용)
+        run: |
+          set -euo pipefail
+          cd ios
+          xcodebuild -project Salpim.xcodeproj -scheme Salpim -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Unsigned.xcarchive \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" archive | tail -20
+          mkdir -p build/ipa/Payload
+          cp -R build/Unsigned.xcarchive/Products/Applications/Salpim.app build/ipa/Payload/
+          (cd build/ipa && zip -qry ../../../Salpim.ipa Payload)
+          ls -l ../Salpim.ipa
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' -c 'Print :CFBundleShortVersionString' -c 'Print :CFBundleVersion' build/ipa/Payload/Salpim.app/Info.plist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Salpim-ipa
+          path: Salpim.ipa
+      - name: 휴대폰·PC에서 받을 수 있게 릴리스에 올리기
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=ios-app; TITLE="살핌 아이폰 앱(직접 설치용)"
+          NOTE="서명되지 않은 Salpim.ipa입니다. PC에서 Sideloadly 같은 프로그램으로 자기 Apple ID로 서명해 아이폰에 설치하세요(무료 Apple ID는 7일마다 다시 서명). 화면 내용은 GitHub Pages에서 바로 불러오므로 index.html이 바뀌어도 다시 설치할 필요가 없습니다. (빌드 ${GITHUB_RUN_NUMBER}, ${GITHUB_SHA::7})"
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" Salpim.ipa --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTE" --latest=false
+
+      - name: 애플 비밀값 확인
+        id: asc
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          if [ -n "$ASC_KEY_ID" ] && [ -n "$ASC_ISSUER_ID" ] && [ -n "$ASC_KEY_P8" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "ready=1" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::애플 비밀값(ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8, APPLE_TEAM_ID)이 없어 App Store Connect 올리기는 건너뜁니다."
+          fi
+      - name: 서명해서 App Store Connect에 올리기
+        if: steps.asc.outputs.ready == '1'
+        shell: bash
+        run: |
+          set -euo pipefail
+          KEY="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          cd ios
+          xcodebuild -project Salpim.xcodeproj -scheme Salpim -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/Salpim.xcarchive \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
+            "${AUTH[@]}" archive | tail -40
+          test "${PIPESTATUS[0]}" = 0
+          cat > build/ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+            <key>uploadSymbols</key><true/>
+          </dict></plist>
+          EOF
+          xcodebuild -exportArchive -archivePath build/Salpim.xcarchive \
+            -exportOptionsPlist build/ExportOptions.plist -exportPath build/export \
+            "${AUTH[@]}" | tail -40
+          test "${PIPESTATUS[0]}" = 0
+          rm -f "$KEY"
+          echo "::notice::빌드 ${GITHUB_RUN_NUMBER}을 App Store Connect에 올렸습니다. 심사 제출은 App Store Connect에서 직접 합니다."
