@@ -1,0 +1,46 @@
+plugins { id 'com.android.application' }
+
+// 같은 키로 서명해야 새 APK를 지우지 않고 덮어 설치할 수 있다(지우면 저장된 카메라 목록이 사라짐).
+// 서명 키는 저장소에 넣지 않는다. GitHub Actions 비밀값(SALPIM_KEYSTORE_*)으로만 받는다.
+// 비밀값이 없으면 그때그때 만든 임시 키로 서명된다(그 경우 새 APK는 지우고 다시 설치해야 함).
+def ksFile = System.getenv('SALPIM_KEYSTORE_FILE')
+def ksPass = System.getenv('SALPIM_KEYSTORE_PASSWORD')
+def ksAlias = System.getenv('SALPIM_KEY_ALIAS')
+def canSign = ksFile && ksPass && ksAlias && file(ksFile).exists()
+def buildNo = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+
+android {
+    namespace 'kr.salpim.app'
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+    defaultConfig {
+        applicationId 'kr.salpim.app'
+        minSdk 26
+        targetSdk 35
+        versionCode buildNo
+        versionName "1.0.${buildNo}"
+    }
+    signingConfigs {
+        salpim {
+            if (canSign) {
+                storeFile file(ksFile)
+                storePassword ksPass
+                keyAlias ksAlias
+                keyPassword ksPass
+            }
+        }
+    }
+    buildTypes {
+        debug {
+            if (canSign) signingConfig signingConfigs.salpim
+        }
+        release {
+            minifyEnabled false
+            signingConfig canSign ? signingConfigs.salpim : signingConfigs.debug
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
