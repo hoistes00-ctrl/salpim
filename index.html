@@ -92,13 +92,22 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .grid.multi:not(.solo) .tile.sel{outline:3px solid var(--accent);outline-offset:-3px}
 .tile.alerting{animation:tileflash .6s ease 4}
 @keyframes tileflash{50%{box-shadow:inset 0 0 0 6px var(--bad)}}
-.tbar{position:absolute;left:8px;top:8px;right:84px;display:flex;gap:6px;align-items:center;pointer-events:none;min-width:0}
+.tbar{position:absolute;left:8px;top:8px;right:122px;display:flex;gap:6px;align-items:center;pointer-events:none;min-width:0}
 .tbar .dot{width:8px;height:8px;box-shadow:none}
 .tname{background:#000a;border-radius:999px;padding:2px 9px;font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 0 auto;max-width:100%}
 .tbadge{background:#000a;border-radius:999px;padding:2px 8px;font-size:11px;white-space:nowrap;color:#ddd;flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}   /* 좁으면 이름보다 배지를 먼저 줄임 */
 .tbadge.low{color:var(--bad)}
 .tbtn{position:absolute;top:6px;padding:4px 9px;font-size:13px;background:#000a;border-radius:8px;color:#eee}
-.texp{right:44px} .tdel{right:6px}
+.texp{right:44px} .tdel{right:6px} .tren{right:82px}
+.savedcams{margin:12px 0 0;display:flex;flex-direction:column;gap:6px}
+.savedcam{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:10px}
+.savedcam label{flex:1;min-width:0;display:flex;align-items:center;gap:10px;cursor:pointer}
+.savedcam input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--accent)}
+.savedcam .nm{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.savedcam .cd{color:var(--muted);font-size:12px;letter-spacing:1px}
+.savedcam button{flex:none;padding:6px 10px;font-size:13px}
+.quickcams{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.quickcams button{padding:6px 12px;font-size:13px}
 .tmeter{position:absolute;left:8px;bottom:8px;width:60px;height:5px;background:#ffffff26;border-radius:3px;overflow:hidden;pointer-events:none}
 .tmeter i{display:block;height:100%;width:0;background:var(--ok);transition:width .25s}
 .tmeter i.hot{background:var(--bad)}
@@ -226,6 +235,11 @@ button{-webkit-touch-callout:none}
     </div>
     <p class="hint" id="joinHint">카메라 기기 화면에 보이는 8자리 코드를 입력하세요.</p>
     <button class="primary" id="joinBtn" style="width:100%">연결하기</button>
+    <div id="savedBox" hidden>
+      <h2 style="margin:16px 0 0">저장된 카메라</h2>
+      <p class="hint" style="margin:4px 0 0">체크한 카메라만 연결합니다. ✏️로 알아보기 쉬운 이름을 붙이세요 (이 기기에만 저장).</p>
+      <div class="savedcams" id="savedList"></div>
+    </div>
     <button class="ghost" id="openSaved" hidden style="width:100%;margin-top:8px"></button>
     <p class="err small" id="joinErr"></p>
   </div>
@@ -350,9 +364,10 @@ button{-webkit-touch-callout:none}
       <button class="primary" id="addCamOk" style="flex:none">추가</button>
     </div>
     <p class="hint" id="addCamMsg" style="margin:8px 0 0">다른 카메라 기기 화면에 보이는 8자리 코드를 입력하세요. 최대 6대까지 한 화면에서 볼 수 있습니다.</p>
+    <div id="quickBox" hidden><p class="hint" style="margin:10px 0 0">저장된 카메라 다시 보기</p><div class="quickcams" id="quickCams"></div></div>
   </div>
   <p class="hint" id="emptyNote" hidden style="margin:10px 14px 0">보고 있는 카메라가 없습니다. 위의 <b>＋ 카메라</b>로 추가하세요.</p>
-  <p class="hint" id="selNote" hidden style="margin:10px 14px 0">선택한 카메라: <b id="selName" style="color:var(--accent)"></b> · 칸을 누르면 바뀝니다. 소리 듣기·말하기·감지 설정은 선택한 카메라에 적용됩니다.</p>
+  <p class="hint" id="selNote" hidden style="margin:10px 14px 0">선택한 카메라: <b id="selName" style="color:var(--accent)"></b> <button class="ghost small" id="selRename" style="padding:2px 8px">✏️ 이름</button> · 칸을 누르면 바뀝니다. 소리 듣기·말하기·감지 설정은 선택한 카메라에 적용됩니다.</p>
   <p class="hint err" id="verWarn" hidden style="margin:10px 14px 0"></p>
   <p class="hint" id="howlNote" hidden style="margin:10px 14px 0;color:var(--warn)"></p>
   <p class="hint err" id="camAway" hidden style="margin:10px 14px 0"></p>
@@ -607,17 +622,75 @@ const pad = n => String(n).padStart(2, '0');
 const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const hhmmss = t => { const d = new Date(t); return hhmm(t) + ':' + pad(d.getSeconds()); };
 const KIND = { motion: '🏃 움직임 감지' };
-const MAX_CAMS = 6;   // 한 화면에서 함께 볼 수 있는 카메라 수
+const MAX_CAMS = 6;     // 한 화면에서 함께 볼 수 있는 카메라 수
+const MAX_SAVED = 12;  // 보는 기기에 기억해 두는 카메라 수 (이 중에서 골라 연결)
 // 보는 기기에 저장된 카메라 코드 목록 (예전 버전의 한 대짜리 저장값도 이어받음)
 function savedViewCodes() {
   let list = store.get('viewCodes', null);
   if (!Array.isArray(list)) { const one = store.get('viewCode', ''); list = one ? [one] : []; }
-  return [...new Set(list.map(cleanCode).filter(c => c.length === 8))].slice(0, MAX_CAMS);
+  return [...new Set(list.map(cleanCode).filter(c => c.length === 8))].slice(0, MAX_SAVED);
+}
+// 저장된 카메라 중 다음에 자동으로 연결할 것들 (고른 적이 없으면 앞에서부터 최대 6대)
+function pickedViewCodes() {
+  const saved = savedViewCodes(), pick = store.get('viewPick', null);
+  return (Array.isArray(pick) ? saved.filter(c => pick.includes(c)) : saved).slice(0, MAX_CAMS);
+}
+// 카메라 이름: 보는 기기에서 붙인 이름 > 카메라 기기가 알려준 이름 > 코드 앞 4자리
+const camNick = code => String(store.get('camNames', {})[code] || '');
+function setCamNick(code, name) {
+  const m = store.get('camNames', {}); name = String(name || '').trim().slice(0, 16);
+  if (name) m[code] = name; else delete m[code];
+  store.set('camNames', m);
+}
+const camSeenName = code => String(store.get('camSeen', {})[code] || '');
+function rememberCamName(code, name) {
+  const m = store.get('camSeen', {});
+  if (name && m[code] !== name) { m[code] = name; store.set('camSeen', m); }
+}
+const savedCamLabel = code => camNick(code) || camSeenName(code) || ('카메라 ' + code.slice(0, 4));
+// 이름 바꾸기 창. 비워 두면 카메라 기기가 정한 이름으로 돌아간다. 바뀌었으면 true
+function askCamNick(code) {
+  const cur = camNick(code) || camSeenName(code);
+  const v = prompt(`이 카메라의 이름 (${code})\n이 기기에서만 쓰입니다. 비워 두면 카메라 기기에서 정한 이름을 씁니다.`, cur);
+  if (v == null) return false;
+  setCamNick(code, v.trim() === camSeenName(code) ? '' : v);
+  return true;
+}
+function forgetCam(code) {
+  store.set('viewCodes', savedViewCodes().filter(c => c !== code));
+  const pick = store.get('viewPick', null);
+  if (Array.isArray(pick)) store.set('viewPick', pick.filter(c => c !== code));
+  setCamNick(code, '');
+  const seen = store.get('camSeen', {}); delete seen[code]; store.set('camSeen', seen);
 }
 function refreshHomeSaved() {
-  const n = savedViewCodes().length, b = $('#openSaved');
-  b.hidden = !n; b.textContent = `📺 저장된 카메라 ${n}대 보기`;
-  $('#joinHint').textContent = n ? '새 카메라 코드를 넣으면 저장된 카메라와 함께 나눠서 보여줍니다.' : '카메라 기기 화면에 보이는 8자리 코드를 입력하세요.';
+  const saved = savedViewCodes(), picked = pickedViewCodes(), n = picked.length, b = $('#openSaved');
+  b.hidden = !n; b.textContent = n === saved.length ? `📺 저장된 카메라 ${n}대 보기` : `📺 고른 카메라 ${n}대 보기`;
+  $('#savedBox').hidden = !saved.length;
+  const box = $('#savedList'); box.textContent = '';
+  for (const code of saved) {
+    const row = document.createElement('div'); row.className = 'savedcam';
+    row.innerHTML = '<label><input type="checkbox"><span style="min-width:0"><div class="nm"></div><div class="cd"></div></span></label>'
+      + '<button class="ghost" title="이름 바꾸기">✏️</button><button class="ghost" title="저장 목록에서 지우기">🗑</button>';
+    const [ren, del] = row.querySelectorAll('button'), cb = row.querySelector('input');
+    row.querySelector('.nm').textContent = savedCamLabel(code);
+    row.querySelector('.cd').textContent = code;
+    cb.checked = picked.includes(code);
+    cb.onchange = () => {
+      const now = pickedViewCodes().filter(c => c !== code);
+      if (cb.checked) {
+        if (now.length >= MAX_CAMS) { cb.checked = false; $('#joinErr').textContent = `한 화면에서는 최대 ${MAX_CAMS}대까지 볼 수 있습니다.`; return; }
+        now.push(code);
+      }
+      $('#joinErr').textContent = '';
+      store.set('viewPick', saved.filter(c => now.includes(c)));
+      refreshHomeSaved();
+    };
+    ren.onclick = () => { if (askCamNick(code)) refreshHomeSaved(); };
+    del.onclick = () => { if (confirm(`'${savedCamLabel(code)}' 카메라를 저장 목록에서 지울까요?\n다시 보려면 코드를 새로 입력해야 합니다.`)) { forgetCam(code); refreshHomeSaved(); } };
+    box.append(row);
+  }
+  $('#joinHint').textContent = saved.length ? '새 카메라 코드를 넣으면 고른 카메라와 함께 나눠서 보여줍니다.' : '카메라 기기 화면에 보이는 8자리 코드를 입력하세요.';
 }
 // 이전 버전이 저장해 둔 감지 사진과 소리 감지 기록을 지운다 (시각만 남김)
 try {
@@ -752,6 +825,7 @@ function renderDiag(box, d, errName, onRetry) {
 
   const hashCode = cleanCode((location.hash.match(/v=([^&]+)/) || [])[1]);
   $('#codeIn').value = hashCode && !savedViewCodes().includes(hashCode) ? hashCode : '';
+  if (hashCode && savedViewCodes().includes(hashCode) && !pickedViewCodes().includes(hashCode)) $('#codeIn').value = hashCode;   // 링크로 연 카메라는 체크 안 해 둔 것이라도 보여준다
   if (hashCode) { $('#joinCard').hidden = false; }
   refreshHomeSaved();
   $('#openSaved').onclick = () => View.start('');
@@ -761,7 +835,8 @@ function renderDiag(box, d, errName, onRetry) {
   $('#codeIn').oninput = e => { e.target.value = cleanCode(e.target.value); $('#joinErr').textContent = ''; };
   $('#joinBtn').onclick = () => {
     const c = cleanCode($('#codeIn').value);
-    if (!c && savedViewCodes().length) { View.start(''); return; }
+    if (!c && pickedViewCodes().length) { View.start(''); return; }
+    if (!c && savedViewCodes().length) { $('#joinErr').textContent = '볼 카메라를 체크하거나 코드를 입력하세요.'; return; }
     if (c.length !== 8) { $('#joinErr').textContent = '코드는 8자리입니다.'; return; }
     View.start(c);
   };
@@ -1293,12 +1368,23 @@ const View = {
   })(), audioCtx: null, swReg: null, wake: null,
 
   get L() { return this.links.get(this.sel) || null; },   // 선택한 카메라
-  camLabel(L) { return L.name || ('카메라 ' + L.code.slice(0, 4)); },
-  saveCodes() { store.set('viewCodes', [...this.links.keys()]); },
+  camLabel(L) { return camNick(L.code) || L.name || camSeenName(L.code) || ('카메라 ' + L.code.slice(0, 4)); },
+  // 지금 보는 카메라를 앞에, 화면에서 뺀 저장 카메라는 뒤에 남긴다. 지금 보는 묶음이 다음 자동 연결 대상
+  saveCodes() {
+    const on = [...this.links.keys()];
+    store.set('viewCodes', [...on, ...savedViewCodes().filter(c => !on.includes(c))].slice(0, MAX_SAVED));
+    store.set('viewPick', on);
+  },
+  renameCam(code) {
+    if (!askCamNick(code)) return;
+    for (const L of this.links.values()) this.renderTile(L);
+    if (this.L) $('#selName').textContent = this.camLabel(this.L);
+    this.layout(); this.renderStatus(); this.renderHints(); this.renderTalkBtn(); this.renderAllEvents(); this.ringState();
+  },
   saveLocal() { store.set('viewLocal', this.local); },
 
   start(code) {
-    const codes = savedViewCodes();
+    const codes = pickedViewCodes();
     if (code && !codes.includes(code)) codes.unshift(code);
     show('view'); this.running = true;
     setStatus($('#viewDot'), $('#viewStatus'), 'wait', '준비 중…');
@@ -1333,12 +1419,13 @@ const View = {
       + '<div class="tbar"><span class="dot wait"></span><span class="tname"></span><span class="tbadge" hidden></span></div>'
       + '<div class="tmeter"><i></i></div>'
       + '<div class="tover" hidden></div>'
-      + '<button class="tbtn texp" title="이 카메라만 크게">⤢</button><button class="tbtn tdel" title="목록에서 빼기">✕</button>'
+      + '<button class="tbtn tren" title="이름 바꾸기">✏️</button><button class="tbtn texp" title="이 카메라만 크게">⤢</button><button class="tbtn tdel" title="목록에서 빼기">✕</button>'
       + '<div class="playover" hidden><button class="primary">▶ 탭해서 보기</button></div>';
     L.tile = t; L.video = t.querySelector('video'); L.$ = s => t.querySelector(s);
     t.addEventListener('click', e => { if (!e.target.closest('.tbtn, .playover')) this.select(code); });
     L.$('.texp').onclick = () => { this.select(code); this.solo = !this.solo; this.layout(); };
-    L.$('.tdel').onclick = () => { if (confirm(`'${this.camLabel(L)}' 카메라를 목록에서 뺄까요?`)) this.removeLink(code); };
+    L.$('.tdel').onclick = () => { if (confirm(`'${this.camLabel(L)}' 카메라를 이 화면에서 뺄까요?\n저장 목록에는 남아 있어 ＋ 카메라나 처음 화면에서 다시 고를 수 있습니다.`)) this.removeLink(code); };
+    L.$('.tren').onclick = () => this.renameCam(code);
     L.$('.playover button').onclick = () => {
       this.audioCtx?.resume?.(); this.select(code); this.applyListen();
       L.video.play().then(() => { L.$('.playover').hidden = true; }).catch(() => {});
@@ -1374,7 +1461,7 @@ const View = {
     if (this.sel === code) this.select([...this.links.keys()][0] || '');
     if (this.links.size < 2) this.solo = false;
     this.layout(); this.renderStatus(); this.renderAllEvents();
-    if (!this.links.size) this.openAdd(true);
+    if (!this.links.size) this.openAdd(true); else if (!$('#addCamBox').hidden) this.renderQuick();
   },
 
   layout() {
@@ -1444,7 +1531,18 @@ const View = {
     const box = $('#addCamBox');
     box.hidden = force ? false : !box.hidden;
     $('#addCamMsg').classList.remove('err');
-    if (!box.hidden) { $('#addCodeIn').value = ''; setTimeout(() => $('#addCodeIn').focus(), 50); }
+    if (!box.hidden) { $('#addCodeIn').value = ''; this.renderQuick(); if (force !== 'quiet') setTimeout(() => $('#addCodeIn').focus(), 50); }
+  },
+  // 저장돼 있지만 지금 화면에 없는 카메라를 버튼으로 바로 다시 추가
+  renderQuick() {
+    const rest = savedViewCodes().filter(c => !this.links.has(c)), wrap = $('#quickCams');
+    $('#quickBox').hidden = !rest.length; wrap.textContent = '';
+    for (const c of rest) {
+      const b = document.createElement('button'); b.className = 'ghost';
+      b.textContent = savedCamLabel(c); b.title = c;
+      b.onclick = () => { $('#addCodeIn').value = c; this.addFromInput(); };
+      wrap.append(b);
+    }
   },
   addFromInput() {
     const c = cleanCode($('#addCodeIn').value), msg = $('#addCamMsg');
@@ -1629,7 +1727,7 @@ const View = {
       this.drawTileZone(L);
       L.away = !!d.away;
       if (typeof d.mic === 'boolean') L.mic = d.mic;
-      if (d.name) L.name = String(d.name).slice(0, 16);
+      if (d.name) { L.name = String(d.name).slice(0, 16); rememberCamName(L.code, L.name); }
       L.ver = d.ver || 'old';
       this.renderAllEvents(); this.renderTile(L); this.renderStatus();
       if (isSel) { this.fillSettings(); this.renderHints(); this.renderTalkBtn(); this.layout(); $('#selName').textContent = this.camLabel(L); this.updateMediaSession(this.local.listen); }
@@ -1647,7 +1745,7 @@ const View = {
     } else if (d.t === 'status') {
       L.battery = d.battery && typeof d.battery.level === 'number' ? d.battery : null;
       if (typeof d.mic === 'boolean') L.mic = d.mic;
-      if (d.name) L.name = String(d.name).slice(0, 16);
+      if (d.name) { L.name = String(d.name).slice(0, 16); rememberCamName(L.code, L.name); }
       if (typeof d.viewers === 'number') L.viewers = d.viewers;
       this.renderTile(L); this.renderStatus();
       if (isSel) { this.renderHints(); this.renderTalkBtn(); this.layout(); $('#selName').textContent = this.camLabel(L); }
@@ -2043,6 +2141,7 @@ $('#zoneCancel').onclick = () => View.endZoneEdit();
 $('#zoneAll').onclick = () => { if (View.zoneEdit) { View.zoneEdit.mask.fill(1); View.drawTileZone(View.zoneEdit.L); } };
 $('#zoneClear').onclick = () => { if (View.zoneEdit) { View.zoneEdit.mask.fill(0); View.drawTileZone(View.zoneEdit.L); } };
 $('#addCamOk').onclick = () => View.addFromInput();
+$('#selRename').onclick = () => View.sel && View.renameCam(View.sel);
 $('#addCodeIn').oninput = e => { e.target.value = cleanCode(e.target.value); $('#addCamMsg').classList.remove('err'); };
 $('#addCodeIn').onkeydown = e => { if (e.key === 'Enter') View.addFromInput(); };
 $('#alertClose').onclick = () => { $('#alertBox').hidden = true; View.alertCount = 0; };
