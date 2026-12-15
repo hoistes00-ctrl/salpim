@@ -372,7 +372,7 @@ button{-webkit-touch-callout:none}
     <div class="card">
       <h2>다른 앱을 쓰는 동안에도 지켜보려면</h2>
       <ul class="evs" id="bgChecks"></ul>
-      <p class="hint" style="margin:8px 0 0">세 가지가 모두 ✓이면 다른 앱을 쓰는 동안에도 움직임 알림이 휴대폰 알림으로 옵니다. 크롬 탭을 닫거나 크롬을 완전히 종료하면 멈춥니다.</p>
+      <p class="hint" style="margin:8px 0 0">✓ 표시가 모두 켜져 있으면 다른 앱을 쓰거나 휴대폰 화면이 꺼져 있는 동안에도 움직임 알림이 휴대폰 알림으로 옵니다. 크롬 탭을 닫거나 크롬을 완전히 종료하면 멈춥니다.</p>
       <p class="hint err" id="pipNote" hidden style="margin:6px 0 0"></p>
     </div>
     <div class="card">
@@ -454,7 +454,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.11.18-3';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.15-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -598,6 +598,20 @@ function playSound(ac, name, vol10) {
   master.gain.value = Math.pow((vol10 || 7) / 10, 1.5) * 1.6;   // 1~10 → 작게~크게
   master.connect(ac.destination);
   (SOUNDS[name] || SOUNDS.chime).play(ac, master, ac.currentTime + 0.02);
+}
+// 화면이 꺼져도 보는 기기가 멈추지 않게 하는 '지킴 소리'.
+// 크롬은 소리를 내는 페이지는 멈추지 않고, 안드로이드에서는 재생 중인 미디어가 있으면 크롬을 끄지 않는다.
+// 작은 화면이 닫히거나 소리 듣기를 꺼도 감시가 이어지도록, 사람 귀와 휴대폰 스피커로는 들리지 않는
+// 아주 낮고 작은 소리(30Hz, 약 -50dB)를 10초짜리로 만들어 반복 재생한다.
+function keepAliveUrl() {
+  const rate = 8000, sec = 10, n = rate * sec, buf = new ArrayBuffer(44 + n * 2), d = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); str(8, 'WAVE'); str(12, 'fmt ');
+  d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true);
+  str(36, 'data'); d.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) d.setInt16(44 + i * 2, Math.round(Math.sin(2 * Math.PI * 30 * i / rate) * 100), true);   // 30Hz × 10초 = 끊김 없이 반복
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
 }
 // 민감도(1~10) → 화면에서 바뀐 부분의 비율 기준. 1: 15%, 5: 약 3%, 10: 약 0.5%
 const motionThr = s => 0.15 * Math.pow(0.68, (s || 5) - 1);
@@ -1296,6 +1310,7 @@ const View = {
     this.layout();
     if (!this.links.size) this.openAdd(true);
     this.applyKeepOn();
+    this.startKeepAlive();
     this.registerSW();
     this.connectPeer();
     this.watchdog = setInterval(() => this.checkAlive(), 3000);
@@ -1328,6 +1343,7 @@ const View = {
     };
     for (const ev of ['enterpictureinpicture', 'leavepictureinpicture']) L.video.addEventListener(ev, () => {
       $('#pipBtn').classList.toggle('on', !!document.pictureInPictureElement); this.renderBg();
+      if (ev === 'leavepictureinpicture') this.onPipClosed(L);
     });
     // 감지 영역: 칸 위를 문질러 칠하기 (영역 정하는 중일 때만)
     const zc = L.$('.tzone');
@@ -1742,6 +1758,35 @@ const View = {
     note.hidden = false;
   },
 
+  // 작은 화면이 닫혔을 때 (휴대폰 화면이 꺼지면 안드로이드가 작은 화면을 닫고, 크롬은 그 영상을 멈춘다)
+  // → '나가기'를 누르기 전까지는 감시를 계속: 영상을 다시 재생하고 지킴 소리를 이어 간다
+  onPipClosed(L) {
+    if (!this.running || L.closed) return;
+    if (document.visibilityState !== 'visible') this.pipLost = true;   // 화면이 켜지면 안내
+    for (const x of this.links.values()) x.video.play().catch(() => {});
+    this.startKeepAlive();
+  },
+
+  /* ---- 화면이 꺼져도 감시 유지 (지킴 소리) ---- */
+  startKeepAlive() {
+    if (!this.running || IS_DESKTOP) return;
+    let a = this.keepAudio;
+    if (!a) {
+      a = this.keepAudio = new Audio(keepAliveUrl());
+      a.loop = true; a.volume = 1; a.setAttribute('playsinline', '');
+      a.addEventListener('playing', () => this.renderBg());
+      // 다른 앱이 소리를 가져가는 등으로 멈추면 다시 재생 (나가기 전까지)
+      a.addEventListener('pause', () => { this.renderBg(); if (this.running) setTimeout(() => this.running && this.keepAudio?.paused && this.keepAudio.play().catch(() => {}), 1000); });
+    }
+    if (a.paused) a.play().then(() => this.renderBg()).catch(() => this.renderBg());   // 막히면 다음 터치 때 다시
+  },
+  stopKeepAlive() {
+    const a = this.keepAudio; if (!a) return;
+    this.keepAudio = null;
+    try { a.pause(); URL.revokeObjectURL(a.src); a.removeAttribute('src'); a.load(); } catch {}
+  },
+  get keepAlive() { return !!this.keepAudio && !this.keepAudio.paused; },
+
   renderBg() {
     const ul = $('#bgChecks'); if (!ul) return;
     const noti = 'Notification' in window && Notification.permission === 'granted' && !!this.swReg;
@@ -1754,6 +1799,9 @@ const View = {
         IS_IOS && !IS_STANDALONE ? '아이폰·아이패드는 사파리 공유 버튼 → 홈 화면에 추가 한 앱에서만 알림을 받을 수 있습니다'
         : '다른 앱을 쓰는 동안 움직임 알림을 받는 통로입니다'],
       [listen, listen ? '소리 듣기 켜짐' : '🔊 소리 듣기를 켜 두세요', '소리가 재생되는 동안은 크롬이 이 화면을 멈추지 않습니다. 듣기 크기를 작게 해도 됩니다'],
+      ...(IS_DESKTOP ? [] : [[this.keepAlive, this.keepAlive ? '화면이 꺼져도 감시 유지 중' : '👆 화면을 한 번 터치해 주세요',
+        this.keepAlive ? '휴대폰 화면이 꺼지거나 작은 화면이 닫혀도 나가기를 누르기 전까지 알림이 계속 옵니다 (들리지 않는 아주 작은 소리를 재생)'
+        : '브라우저가 재생을 막았습니다. 화면을 터치하면 다시 시도합니다']]),
       [pip || null, pip ? '작은 화면으로 보는 중' : '⧉ 작은 화면 (선택)', '다른 앱 위에 선택한 카메라 영상을 작게 띄워 둡니다'],
     ];
     ul.textContent = '';
@@ -2007,6 +2055,7 @@ const View = {
     this.mic?.getTracks().forEach(t => t.stop());
     this.talkWant = false; this.talking = false; this.releaseMic();
     try { this.audioCtx?.close(); } catch {}
+    this.stopKeepAlive(); this.pipLost = false;
     this.applyKeepOn();
     show('home');
     refreshHomeSaved();
@@ -2035,6 +2084,8 @@ $('#listenBtn').onclick = () => {
 $('#flipBtn').onclick = () => { const L = View.L; if (L?.conn?.open) L.conn.send({ t: 'flip' }); };
 $('#brightBtn').onclick = e => { View.bright = !View.bright; e.currentTarget.classList.toggle('on', View.bright); View.layout(); };
 $('#pipBtn').onclick = () => View.togglePip();
+// 지킴 소리가 브라우저에 막혔으면 다음 터치 때 다시 시작
+$('#view').addEventListener('pointerdown', () => { if (View.running && !View.keepAlive) View.startKeepAlive(); }, { passive: true });
 $('#fsBtn').onclick = () => {
   const st = $('#stage'), v = View.L?.video;
   if (document.fullscreenElement || document.webkitFullscreenElement) { (document.exitFullscreen || document.webkitExitFullscreen)?.call(document); return; }
@@ -2069,6 +2120,13 @@ document.addEventListener('visibilitychange', () => {
   if (View.running) {
     View.audioCtx?.resume?.();
     View.applyKeepOn();
+    View.startKeepAlive();
+    if (View.pipLost) {
+      View.pipLost = false;
+      const note = $('#pipNote');
+      note.textContent = '휴대폰 화면이 꺼지면서 작은 화면이 닫혔습니다. 감시와 알림은 그동안에도 계속됐습니다. ⧉ 작은 화면을 누르면 다시 띄웁니다.';
+      note.hidden = false;
+    }
     for (const L of View.links.values()) L.video.play().catch(() => {});
     if (View.peer?.disconnected && !View.peer.destroyed) View.peer.reconnect();
     View.renderAllEvents();
