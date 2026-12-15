@@ -11,3 +11,13 @@ baby monitor. shared screen.
   - https://github.com/hoistes00-ctrl/salpim/releases/download/android-app/Salpim.apk (main에서만 만듦, 시험판 없음)
 - `android/` 아래가 바뀔 때만 APK를 다시 만들면 됩니다.
 - 덮어 설치가 되려면 저장소 비밀값 `SALPIM_KEYSTORE_BASE64`, `SALPIM_KEYSTORE_PASSWORD`, `SALPIM_KEY_ALIAS`에 서명 키를 넣어 두세요. 없으면 빌드마다 키가 달라져 지우고 다시 설치해야 합니다.
+
+## 아이폰·아이패드 앱 (App Store)
+
+`ios/` 폴더는 안드로이드 앱과 같은 방식의 아이폰·아이패드 앱입니다(Swift, WKWebView). 화면은 매번 GitHub Pages에서 불러오므로 `index.html`을 고치면 앱 업데이트 없이 바로 적용됩니다.
+앱이 맡는 일: 휴대폰 알림(앱이 뒤에 있을 때), 화면 켜 두기, 백그라운드에서 소리·연결 유지(오디오 백그라운드 모드), 사진·녹화를 사진 앱(또는 파일 앱 › 살핌)에 저장. 웹 화면에는 `window.SalpimIOS`(안드로이드의 `SalpimAndroid`와 같은 모양)로 연결됩니다.
+
+- 아이폰은 앱이 뒤로 가면 카메라를 멈춥니다. 카메라 기기로 쓸 때는 살핌 화면을 켜 둔 채 두세요(보는 기기는 뒤로 가도 소리·알림 유지).
+- Xcode 프로젝트는 [XcodeGen](https://github.com/yonaskolb/XcodeGen)으로 만듭니다: `cd ios && xcodegen generate`.
+- GitHub Actions(`ios-app.yml`, macOS)가 `ios/**`가 바뀔 때마다 빌드를 확인합니다.
+- main에서 저장소 비밀값 `APPLE_TEAM_ID`, `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_KEY_P8`(App Store Connect API 키, 관리자 권한)이 있으면 서명해서 App Store Connect에 올립니다. 심사 제출은 App Store Connect에서 직접 합니다.
