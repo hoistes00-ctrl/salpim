@@ -454,7 +454,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.11.18-3';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.15-4';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -632,6 +632,18 @@ const IS_STANDALONE = (() => { try { return matchMedia('(display-mode: standalon
 // 안드로이드인지: 갤럭시탭 크롬은 PC처럼 보이는 주소 정보를 보내므로 userAgentData.platform을 먼저 본다
 const IS_ANDROID = (navigator.userAgentData?.platform || '') === 'Android' || /Android/i.test(navigator.userAgent);
 const IS_DESKTOP = !IS_ANDROID && !IS_IOS;
+// 설치형 안드로이드 앱(살핌 앱) 안에서 열렸으면 앱이 window.SalpimAndroid를 넣어 준다.
+// 화면이 꺼져도 계속 지켜보기·휴대폰 알림·화면 켜 두기를 앱이 대신 맡는다.
+const NATIVE = window.SalpimAndroid || null;
+if (NATIVE && !('wakeLock' in navigator)) {   // 앱 안의 웹 화면에는 화면 꺼짐 방지가 없어 앱 기능으로 대신
+  const held = new Set();
+  Object.defineProperty(navigator, 'wakeLock', { value: { request: async () => {
+    const lock = { released: false, async release() { lock.released = true; held.delete(lock); NATIVE.keepScreenOn(held.size > 0); } };
+    held.add(lock); NATIVE.keepScreenOn(true);
+    return lock;
+  } } });
+}
+const notiGranted = () => NATIVE ? NATIVE.canNotify() : ('Notification' in window && Notification.permission === 'granted');
 // 진동은 안드로이드 기기에서만 실제로 울린다.
 // PC 크롬은 진동 기능이 '있다'고 대답하지만 진동 장치가 없어서, 진동 모드로 두면 아무 알림도 없게 된다.
 const CAN_VIBRATE = 'vibrate' in navigator && IS_ANDROID;
@@ -791,6 +803,7 @@ const Cam = {
     }
     this.connectPeer();
     this.keepAwake();
+    NATIVE?.setWatching('cam');   // 앱: 화면이 꺼져도 카메라·연결 유지
     this.startDetect();
     this.buildZone();
     const fit = () => {   // 카메라 화면 칸 모양을 영상 방향(세로·가로)에 맞춤
@@ -1195,6 +1208,7 @@ const Cam = {
   async keepAwake() {
     if (!('wakeLock' in navigator)) { $('#wakeNote').textContent = '이 브라우저는 화면 꺼짐 방지를 지원하지 않습니다. 설정에서 화면 자동 꺼짐 시간을 길게 해 두세요.'; return; }
     try {
+      try { this.wake?.release(); } catch {}
       this.wake = await navigator.wakeLock.request('screen');
       $('#wakeNote').textContent = '✓ 화면 꺼짐 방지 켜짐';
     } catch { $('#wakeNote').textContent = '화면 꺼짐 방지를 켜지 못했습니다.'; }
@@ -1213,6 +1227,8 @@ const Cam = {
     try { this.peer?.destroy(); } catch {}
     this.stream?.getTracks().forEach(t => t.stop());
     try { this.wake?.release(); } catch {}
+    this.wake = null;
+    NATIVE?.setWatching('');
     $('#dim').hidden = true;
     show('home');
   },
@@ -1299,6 +1315,7 @@ const View = {
     this.registerSW();
     this.connectPeer();
     this.watchdog = setInterval(() => this.checkAlive(), 3000);
+    NATIVE?.setWatching('view');   // 앱: 화면이 꺼져도 연결·알림 유지 (직접 끝낼 때까지)
     store.set('role', 'view');
   },
 
@@ -1692,6 +1709,7 @@ const View = {
   },
 
   notify(title, body, tag, gap) {   // 화면에 안 보일 때(다른 앱 사용 중) 휴대폰 알림
+    if (NATIVE) { try { return NATIVE.notify(title, body, tag); } catch { return false; } }   // 앱: 화면이 꺼져 있어도 소리·진동 알림
     if (!this.swReg || !('Notification' in window) || Notification.permission !== 'granted' || document.visibilityState === 'visible') return false;
     this.swReg.showNotification(title, { body, tag, renotify: true, vibrate: vibePattern(gap || 3) }).catch(() => {});
     return true;
@@ -1744,7 +1762,7 @@ const View = {
 
   renderBg() {
     const ul = $('#bgChecks'); if (!ul) return;
-    const noti = 'Notification' in window && Notification.permission === 'granted' && !!this.swReg;
+    const noti = NATIVE ? notiGranted() : notiGranted() && !!this.swReg;
     const listen = !!this.local.listen;
     const pip = !!document.pictureInPictureElement;
     const rows = [
@@ -1769,16 +1787,17 @@ const View = {
   },
 
   async registerSW() {
+    if (NATIVE) { this.syncNotiBtn(); return; }   // 앱은 서비스 워커 대신 앱 알림을 쓴다
     if (!('serviceWorker' in navigator) || !('Notification' in window)) { $('#notiBtn').hidden = true; this.renderBg(); return; }
     try { this.swReg = await navigator.serviceWorker.register('sw.js'); }
     catch { $('#notiBtn').hidden = true; this.renderBg(); return; }
     this.syncNotiBtn();
   },
   syncNotiBtn() {
-    const on = Notification.permission === 'granted';
+    const on = notiGranted();
     $('#notiBtn').classList.toggle('on', on);
     $('#notiBtn').lastChild.textContent = on ? '알림 켜짐' : '알림 켜기';
-    $('#notiBtn').disabled = Notification.permission === 'denied';
+    $('#notiBtn').disabled = !NATIVE && Notification.permission === 'denied';
     this.renderBg();
   },
 
@@ -2007,6 +2026,7 @@ const View = {
     this.mic?.getTracks().forEach(t => t.stop());
     this.talkWant = false; this.talking = false; this.releaseMic();
     try { this.audioCtx?.close(); } catch {}
+    NATIVE?.setWatching('');
     this.applyKeepOn();
     show('home');
     refreshHomeSaved();
@@ -2042,7 +2062,11 @@ $('#fsBtn').onclick = () => {
   else if (st.webkitRequestFullscreen) st.webkitRequestFullscreen();   // 아이패드
   else if (v?.webkitEnterFullscreen) v.webkitEnterFullscreen();        // 아이폰은 선택한 카메라 영상만 전체 화면
 };
-$('#notiBtn').onclick = async () => { try { await Notification.requestPermission(); } catch {} View.syncNotiBtn(); };
+$('#notiBtn').onclick = async () => {
+  if (NATIVE) { NATIVE.requestNotify(); return; }   // 앱: 안드로이드 알림 권한 묻기(거절했으면 설정 화면)
+  try { await Notification.requestPermission(); } catch {} View.syncNotiBtn();
+};
+window.addEventListener('salpimnative', () => View.syncNotiBtn());   // 앱에서 알림 권한을 바꾼 뒤
 // 말하기: 누르고 있는 동안
 (() => {
   const b = $('#talkBtn');
@@ -2056,7 +2080,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') {
     if (View.running) View.talk(false);
     // 카메라 기기가 화면을 벗어나면 안드로이드가 카메라를 멈춘다 → 보는 기기에 바로 알림
-    if (Cam.running) { Cam.away = true; Cam.broadcast({ t: 'away', on: true }); }
+    // (설치형 앱은 화면이 꺼져도 카메라가 계속 돌기 때문에 알리지 않는다)
+    if (Cam.running && !NATIVE) { Cam.away = true; Cam.broadcast({ t: 'away', on: true }); }
     return;
   }
   if (Cam.running && Cam.away) { Cam.away = false; Cam.broadcast({ t: 'away', on: false }); }
