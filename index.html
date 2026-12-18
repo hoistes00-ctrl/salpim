@@ -484,7 +484,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.15-7';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.18-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -1895,7 +1895,12 @@ const View = {
     this.markLive(L);
   },
 
-  setLinkState(L, state, note) { L.state = state; L.note = note || ''; this.renderTile(L); this.renderStatus(); },
+  setLinkState(L, state, note) {
+    // 연결이 안 된 채로 지난 시간을 잰다 (화면이 꺼져 있는 동안 오래 끊기면 휴대폰 알림으로 알려 주려고)
+    if (state === 'ok') { L.badSince = 0; L.lostNotified = false; }
+    else if (!L.badSince) L.badSince = Date.now();
+    L.state = state; L.note = note || ''; this.renderTile(L); this.renderStatus();
+  },
   markLive(L) { L.notFound = false; this.setLinkState(L, 'ok', ''); },
   lost(L, msg) { this.setLinkState(L, 'bad', L.notFound ? NOT_FOUND : msg); this.scheduleRetry(L, 4000); },
   scheduleRetry(L, ms) {
@@ -1912,6 +1917,12 @@ const View = {
     if (this.peer?.disconnected && !this.peer.destroyed) this.peer.reconnect();
     for (const L of this.links.values()) {
       if (L.lastMsg && Date.now() - L.lastMsg > 15000 && !L.retryTimer) { L.lastMsg = 0; this.lost(L, '카메라 신호가 없습니다. 다시 잇는 중…'); }
+      // 화면이 꺼져 있거나 다른 앱을 쓰는 동안 30초 넘게 카메라와 끊겨 있으면 한 번 알린다
+      // (끊긴 동안은 움직임 알림이 올 수 없으므로 모르고 지나가지 않게)
+      if (L.state !== 'ok' && L.badSince && Date.now() - L.badSince > 30000 && !L.lostNotified && !L.closed && document.visibilityState !== 'visible') {
+        L.lostNotified = true;
+        this.notify(`살핌 · ${this.camLabel(L)} 카메라와 연결이 끊겼습니다`, '다시 잇는 중입니다. 다시 이어지면 그 사이 감지된 움직임을 알려 드립니다.', 'salpim-lost-' + L.code, L.cfg.gap);
+      }
     }
   },
 
@@ -2047,6 +2058,8 @@ const View = {
     $('#alertTitle').textContent = `🏃 ${multi ? this.camLabel(L) + ' · ' : ''}연결이 끊긴 사이 움직임 ${list.length}번`;
     $('#alertTime').textContent = '마지막 ' + hhmmss(list[0].ts);
     $('#alertBox').hidden = false;
+    // 화면이 꺼져 있던 동안 다시 이어졌다면 화면 안 표시만으로는 모르므로 휴대폰 알림도 보낸다
+    this.notify(`살핌 · ${multi ? this.camLabel(L) + ' · ' : ''}연결이 끊긴 사이 움직임 ${list.length}번`, '마지막 ' + hhmmss(list[0].ts) + ' 탭해서 확인', 'salpim-motion-' + L.code, L.cfg.gap);
   },
 
   alert(L, ev) {
