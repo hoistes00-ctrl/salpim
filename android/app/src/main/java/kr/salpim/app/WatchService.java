@@ -21,6 +21,7 @@ public class WatchService extends Service {
     private static final String EXTRA_ROLE = "role";
     private PowerManager.WakeLock cpu;
     private WifiManager.WifiLock wifi;
+    private final KeepTone tone = new KeepTone();
 
     static void start(Context c, String role) {
         Intent i = new Intent(c, WatchService.class).putExtra(EXTRA_ROLE, role);
@@ -51,6 +52,7 @@ public class WatchService extends Service {
             } catch (Exception ignored) { stopSelf(); return START_NOT_STICKY; }
         }
         holdLocks();
+        tone.start();   // 화면이 꺼진 채 오래 지나도 휴대폰이 살핌을 재우지 않게
         return START_NOT_STICKY;   // 앱이 완전히 꺼졌으면 다시 살리지 않는다(웹 화면이 없으면 의미 없음)
     }
 
@@ -84,6 +86,7 @@ public class WatchService extends Service {
 
     @Override
     public void onDestroy() {
+        tone.stop();
         if (cpu != null && cpu.isHeld()) cpu.release();
         if (wifi != null && wifi.isHeld()) wifi.release();
         super.onDestroy();

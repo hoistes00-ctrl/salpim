@@ -261,6 +261,11 @@ button{-webkit-touch-callout:none}
   </div>
   <div class="card errbox" id="envWarn" hidden></div>
   <p class="hint" id="verNote" style="text-align:center"></p>
+  <p class="hint" style="text-align:center"><a href="#" id="diagOpen" style="color:inherit">알림 기록 보기</a></p>
+  <div class="card" id="diagBox" hidden>
+    <pre id="diagText" style="white-space:pre-wrap;font-size:12px;max-height:60vh;overflow:auto;margin:0 0 10px"></pre>
+    <button id="diagCopy">복사</button> <button id="diagClear">지우기</button> <button id="diagClose">닫기</button>
+  </div>
 </section>
 
 <!-- ============ 카메라 ============ -->
@@ -484,7 +489,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.15-7';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.18-2';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -650,6 +655,15 @@ const cleanCode = s => (s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0
 const pad = n => String(n).padStart(2, '0');
 const hhmm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const hhmmss = t => { const d = new Date(t); return hhmm(t) + ':' + pad(d.getSeconds()); };
+// 알림 기록: 화면이 꺼진 동안 무슨 일이 있었는지(연결 끊김, 감지 수신, 알림 결과) 남겨 두고 처음 화면의 '기록 보기'로 확인
+const diag = msg => {
+  try {
+    const a = JSON.parse(localStorage.getItem('salpim.diag') || '[]');
+    const d = new Date();
+    a.push(`${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${hhmmss(d.getTime())} ${document.visibilityState === 'visible' ? '' : '[꺼짐] '}${msg}`);
+    localStorage.setItem('salpim.diag', JSON.stringify(a.slice(-300)));
+  } catch {}
+};
 const KIND = { motion: '🏃 움직임 감지' };
 const MAX_CAMS = 6;     // 한 화면에서 함께 볼 수 있는 카메라 수
 const MAX_SAVED = 12;  // 보는 기기에 기억해 두는 카메라 수 (이 중에서 골라 연결)
@@ -1012,6 +1026,11 @@ function renderDiag(box, d, errName, onRetry) {
 /* ---------- 홈 ---------- */
 (function home() {
   $('#verNote').textContent = '버전 ' + APP_VER;
+  const diagShow = () => { const a = JSON.parse(localStorage.getItem('salpim.diag') || '[]'); $('#diagText').textContent = a.length ? a.slice().reverse().join('\n') : '기록이 없습니다.'; $('#diagBox').hidden = false; };
+  $('#diagOpen').onclick = e => { e.preventDefault(); diagShow(); };
+  $('#diagClose').onclick = () => { $('#diagBox').hidden = true; };
+  $('#diagClear').onclick = () => { localStorage.removeItem('salpim.diag'); diagShow(); };
+  $('#diagCopy').onclick = () => { navigator.clipboard?.writeText($('#diagText').textContent + '\n버전 ' + APP_VER + (NATIVE ? ' · 앱 ' + (NATIVE.version?.() || '') : '') + '\n' + navigator.userAgent).then(() => { $('#diagCopy').textContent = '복사됨 ✓'; }, () => {}); };
   $('#iosTip').hidden = !IS_IOS || IS_STANDALONE;
   if (NATIVE) $('#browserTip').textContent = '처음 열 때 카메라·마이크 권한을 허용하세요.';
   if (BAD_ORIGIN || inAppBrowser() || !window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
@@ -1625,6 +1644,7 @@ const View = {
     this.connectPeer();
     this.watchdog = setInterval(() => this.checkAlive(), 3000);
     NATIVE?.setWatching('view');   // 앱: 화면이 꺼져도 연결·알림 유지 (직접 끝낼 때까지)
+    diag(`보기 시작 (버전 ${APP_VER}${NATIVE ? ', 앱' : ', 브라우저'}, 알림 ${notiGranted() ? '허용' : '꺼짐'})`); this.lastAlive = 0;
     store.set('role', 'view');
   },
 
@@ -1895,7 +1915,13 @@ const View = {
     this.markLive(L);
   },
 
-  setLinkState(L, state, note) { L.state = state; L.note = note || ''; this.renderTile(L); this.renderStatus(); },
+  setLinkState(L, state, note) {
+    // 연결이 안 된 채로 지난 시간을 잰다 (화면이 꺼져 있는 동안 오래 끊기면 휴대폰 알림으로 알려 주려고)
+    if (state !== L.state) diag(`${this.camLabel(L)}: ${state === 'ok' ? '연결됨' : (note || state).split('\n')[0]}`);
+    if (state === 'ok') { L.badSince = 0; L.lostNotified = false; }
+    else if (!L.badSince) L.badSince = Date.now();
+    L.state = state; L.note = note || ''; this.renderTile(L); this.renderStatus();
+  },
   markLive(L) { L.notFound = false; this.setLinkState(L, 'ok', ''); },
   lost(L, msg) { this.setLinkState(L, 'bad', L.notFound ? NOT_FOUND : msg); this.scheduleRetry(L, 4000); },
   scheduleRetry(L, ms) {
@@ -1909,9 +1935,18 @@ const View = {
   },
   checkAlive() {
     if (!this.running) return;
+    const now = Date.now();   // 3초마다 돌아야 하는데 오래 멈췄다면 휴대폰이 이 화면을 재운 것
+    if (this.lastAlive && now - this.lastAlive > 20000) diag(`감시가 ${Math.round((now - this.lastAlive) / 1000)}초 동안 멈춰 있었음`);
+    this.lastAlive = now;
     if (this.peer?.disconnected && !this.peer.destroyed) this.peer.reconnect();
     for (const L of this.links.values()) {
       if (L.lastMsg && Date.now() - L.lastMsg > 15000 && !L.retryTimer) { L.lastMsg = 0; this.lost(L, '카메라 신호가 없습니다. 다시 잇는 중…'); }
+      // 화면이 꺼져 있거나 다른 앱을 쓰는 동안 30초 넘게 카메라와 끊겨 있으면 한 번 알린다
+      // (끊긴 동안은 움직임 알림이 올 수 없으므로 모르고 지나가지 않게)
+      if (L.state !== 'ok' && L.badSince && Date.now() - L.badSince > 30000 && !L.lostNotified && !L.closed && document.visibilityState !== 'visible') {
+        L.lostNotified = true;
+        this.notify(`살핌 · ${this.camLabel(L)} 카메라와 연결이 끊겼습니다`, '다시 잇는 중입니다. 다시 이어지면 그 사이 감지된 움직임을 알려 드립니다.', 'salpim-lost-' + L.code, L.cfg.gap);
+      }
     }
   },
 
@@ -2007,6 +2042,7 @@ const View = {
       if (isSel) { this.renderHints(); this.renderTalkBtn(); this.layout(); $('#selName').textContent = this.camLabel(L); }
       if (this.links.size > 1) this.renderAllEvents();
     } else if (d.t === 'event' && d.ev?.kind === 'motion' && typeof d.ev.ts === 'number') {
+      diag(`${this.camLabel(L)}: 움직임 받음 (감지 ${hhmmss(d.ev.ts)}, ${Math.round((Date.now() - d.ev.ts) / 1000)}초 늦음)`);
       L.events.unshift({ kind: 'motion', ts: d.ev.ts }); L.events = L.events.slice(0, 30);
       this.markSeen(L); this.renderAllEvents();
       this.alert(L, d.ev);
@@ -2047,6 +2083,8 @@ const View = {
     $('#alertTitle').textContent = `🏃 ${multi ? this.camLabel(L) + ' · ' : ''}연결이 끊긴 사이 움직임 ${list.length}번`;
     $('#alertTime').textContent = '마지막 ' + hhmmss(list[0].ts);
     $('#alertBox').hidden = false;
+    // 화면이 꺼져 있던 동안 다시 이어졌다면 화면 안 표시만으로는 모르므로 휴대폰 알림도 보낸다
+    this.notify(`살핌 · ${multi ? this.camLabel(L) + ' · ' : ''}연결이 끊긴 사이 움직임 ${list.length}번`, '마지막 ' + hhmmss(list[0].ts) + ' 탭해서 확인', 'salpim-motion-' + L.code, L.cfg.gap);
   },
 
   alert(L, ev) {
@@ -2063,9 +2101,16 @@ const View = {
   },
 
   notify(title, body, tag, gap) {   // 화면에 안 보일 때(다른 앱 사용 중) 휴대폰 알림
-    if (NATIVE) { try { return NATIVE.notify(title, body, tag); } catch { return false; } }   // 앱: 화면이 꺼져 있어도 소리·진동 알림
-    if (!this.swReg || !('Notification' in window) || Notification.permission !== 'granted' || document.visibilityState === 'visible') return false;
-    this.swReg.showNotification(title, { body, tag, renotify: true, vibrate: vibePattern(gap || 3) }).catch(() => {});
+    if (NATIVE) {   // 앱: 화면이 꺼져 있어도 소리·진동 알림
+      let ok = false, why = '';
+      try { ok = NATIVE.notify(title, body, tag); } catch (e) { why = String(e?.message || e); }
+      diag(`휴대폰 알림 ${ok ? '보냄' : '안 보냄'}: ${title}${ok ? '' : why ? ' (' + why + ')' : NATIVE.canNotify?.() === false ? ' (알림 권한 없음)' : ' (앱이 화면에 보이는 중)'}`);
+      return ok;
+    }
+    const why = !this.swReg ? '서비스 워커 없음' : !('Notification' in window) ? '알림 미지원' : Notification.permission !== 'granted' ? '알림 권한 없음' : document.visibilityState === 'visible' ? '화면에 보이는 중' : '';
+    diag(`휴대폰 알림 ${why ? '안 보냄' : '보냄'}: ${title}${why ? ' (' + why + ')' : ''}`);
+    if (why) return false;
+    this.swReg.showNotification(title, { body, tag, renotify: true, vibrate: vibePattern(gap || 3) }).catch(e => diag('알림 실패: ' + (e?.message || e)));
     return true;
   },
 
@@ -2478,6 +2523,7 @@ window.addEventListener('salpimnative', () => View.syncNotiBtn());   // 앱에�
 
 /* ---------- 화면 복귀 시 점검 ---------- */
 document.addEventListener('visibilitychange', () => {
+  if (View.running || Cam.running) diag(document.visibilityState === 'visible' ? '화면 켜짐/돌아옴' : '화면 꺼짐/다른 앱');
   if (document.visibilityState !== 'visible') {
     if (View.running) View.talk(false);
     // 카메라 기기가 화면을 벗어나면 안드로이드가 카메라를 멈춘다 → 보는 기기에 바로 알림
