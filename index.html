@@ -489,7 +489,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.18-2';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.21-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -1938,6 +1938,7 @@ const View = {
     const now = Date.now();   // 3초마다 돌아야 하는데 오래 멈췄다면 휴대폰이 이 화면을 재운 것
     if (this.lastAlive && now - this.lastAlive > 20000) diag(`감시가 ${Math.round((now - this.lastAlive) / 1000)}초 동안 멈춰 있었음`);
     this.lastAlive = now;
+    try { NATIVE?.alive?.(); } catch {}   // 앱: 오래 소식이 없으면 앱이 '감시가 멈췄습니다' 알림
     if (this.peer?.disconnected && !this.peer.destroyed) this.peer.reconnect();
     for (const L of this.links.values()) {
       if (L.lastMsg && Date.now() - L.lastMsg > 15000 && !L.retryTimer) { L.lastMsg = 0; this.lost(L, '카메라 신호가 없습니다. 다시 잇는 중…'); }
@@ -2512,7 +2513,8 @@ $('#notiBtn').onclick = async () => {
   if (NATIVE) { NATIVE.requestNotify(); return; }   // 앱: 안드로이드 알림 권한 묻기(거절했으면 설정 화면)
   try { await Notification.requestPermission(); } catch {} View.syncNotiBtn();
 };
-window.addEventListener('salpimnative', () => View.syncNotiBtn());   // 앱에서 알림 권한을 바꾼 뒤
+window.addEventListener('salpimnative', () => View.syncNotiBtn());
+window.addEventListener('salpimwake', () => { diag('앱이 멈춘 화면을 깨움'); if (View.running) View.checkAlive(); });   // 앱에서 알림 권한을 바꾼 뒤
 // 말하기: 누르고 있는 동안
 (() => {
   const b = $('#talkBtn');

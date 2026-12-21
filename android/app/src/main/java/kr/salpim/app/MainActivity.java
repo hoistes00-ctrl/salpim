@@ -9,6 +9,9 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.os.PowerManager;
 import android.provider.Settings;
 import android.view.View;
@@ -45,6 +48,27 @@ public class MainActivity extends Activity {
     private String watchingRole = "";
     private Saver saver;
 
+    /* 감시 멈춤 감지: 웹 화면이 3초마다 alive()를 부른다. 지켜보는 중인데 오래 소식이 없으면
+       휴대폰이 웹 화면을 재운 것이므로 알림으로 알리고(조용히 멈춰 있지 않게) 깨워 본다. */
+    private static final long STALL_MS = 150_000;
+    private volatile long lastAlive = 0;
+    private boolean stallNotified = false;
+    private final Handler loop = new Handler(Looper.getMainLooper());
+    private final Runnable stallCheck = new Runnable() {
+        @Override public void run() {
+            long t = lastAlive;
+            if (!watchingRole.isEmpty() && t > 0 && SystemClock.elapsedRealtime() - t > STALL_MS) {
+                if (!stallNotified) {
+                    stallNotified = true;
+                    Notifs.alert(MainActivity.this, "살핌 · 감시가 멈췄습니다",
+                            "휴대폰이 살핌을 잠재워 알림을 받을 수 없습니다. 탭해서 다시 열어 주세요.", "salpim-stall");
+                }
+                if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('salpimwake'))", null);   // 깨워 보기
+            }
+            loop.postDelayed(this, 30_000);
+        }
+    };
+
     @Override
     protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -59,6 +83,7 @@ public class MainActivity extends Activity {
         // 매번 새로 받아오도록 시각을 붙인다(GitHub Pages는 10분 동안 예전 화면을 캐시하기도 함)
         web.loadUrl(HOME + "?app=android&t=" + System.currentTimeMillis());
         askNotificationPermission();
+        loop.postDelayed(stallCheck, 30_000);
     }
 
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
@@ -164,6 +189,7 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void setWatching(String role) {
             runOnUiThread(() -> {
                 watchingRole = role == null ? "" : role;
+                lastAlive = 0; stallNotified = false;
                 if (watchingRole.isEmpty()) WatchService.stop(MainActivity.this);
                 else { WatchService.start(MainActivity.this, watchingRole); askBatteryExemption(); }
             });
@@ -202,6 +228,9 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface public String version() { return appVersion(); }
 
+        /** 웹 화면이 살아 있다는 신호 (지켜보는 동안 3초마다) */
+        @JavascriptInterface public void alive() { lastAlive = SystemClock.elapsedRealtime(); stallNotified = false; }
+
         /** 사진·녹화 저장: 시작 → 조각(base64) 여러 번 → 끝. 실패하면 ''/false */
         @JavascriptInterface public String saveBegin(String name, String mime) { return saver.begin(name, mime); }
         @JavascriptInterface public boolean saveChunk(String id, String b64) { return saver.chunk(id, b64); }
@@ -233,6 +262,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        loop.removeCallbacks(stallCheck);
         WatchService.stop(this);
         if (web != null) { root.removeView(web); web.destroy(); web = null; }
         super.onDestroy();
