@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioAttributes;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -13,6 +14,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.os.PowerManager;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.Settings;
 import android.view.View;
 import android.view.ViewGroup;
@@ -230,6 +233,21 @@ public class MainActivity extends Activity {
 
         /** 웹 화면이 살아 있다는 신호 (지켜보는 동안 3초마다) */
         @JavascriptInterface public void alive() { lastAlive = SystemClock.elapsedRealtime(); stallNotified = false; }
+
+        /** 카메라 기기 진동: "울림,쉼,울림"(밀리초). 웹 진동은 화면이 꺼지면 막히므로 앱이 직접 울린다 */
+        @JavascriptInterface public boolean vibrate(String pattern) {
+            try {
+                Vibrator v = getSystemService(Vibrator.class);
+                if (v == null || !v.hasVibrator()) return false;
+                String[] p = pattern.split(",");
+                long[] t = new long[p.length + 1];   // 맨 앞은 울리기 전 기다리는 시간(0)
+                for (int i = 0; i < p.length; i++) t[i + 1] = Long.parseLong(p[i].trim());
+                v.vibrate(VibrationEffect.createWaveform(t, -1), new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
+                return true;
+            } catch (Exception e) { return false; }
+        }
 
         /** 사진·녹화 저장: 시작 → 조각(base64) 여러 번 → 끝. 실패하면 ''/false */
         @JavascriptInterface public String saveBegin(String name, String mime) { return saver.begin(name, mime); }
