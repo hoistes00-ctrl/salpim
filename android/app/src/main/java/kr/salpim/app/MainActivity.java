@@ -45,10 +45,11 @@ public class MainActivity extends Activity {
 
     static volatile boolean inFront = false;
 
-    private WebView web;
+    private StayWebView web;
     private ViewGroup root;
     private PermissionRequest pendingWebPerm;
     private String watchingRole = "";
+    private boolean stopped = false;
     private Saver saver;
 
     /* 감시 멈춤 감지: 웹 화면이 3초마다 alive()를 부른다. 지켜보는 중인데 오래 소식이 없으면
@@ -64,7 +65,8 @@ public class MainActivity extends Activity {
                 if (!stallNotified) {
                     stallNotified = true;
                     Notifs.alert(MainActivity.this, "살핌 · 감시가 멈췄습니다",
-                            "휴대폰이 살핌을 잠재워 알림을 받을 수 없습니다. 탭해서 다시 열어 주세요.", "salpim-stall");
+                            "cam".equals(watchingRole) ? "휴대폰이 살핌을 잠재워 카메라가 멈췄습니다. 탭해서 다시 열어 주세요."
+                                    : "휴대폰이 살핌을 잠재워 알림을 받을 수 없습니다. 탭해서 다시 열어 주세요.", "salpim-stall");
                 }
                 if (web != null) web.evaluateJavascript("window.dispatchEvent(new Event('salpimwake'))", null);   // 깨워 보기
             }
@@ -84,14 +86,39 @@ public class MainActivity extends Activity {
         saver = new Saver(this);
         makeWebView();
         // 매번 새로 받아오도록 시각을 붙인다(GitHub Pages는 10분 동안 예전 화면을 캐시하기도 함)
-        web.loadUrl(HOME + "?app=android&t=" + System.currentTimeMillis());
+        openHome(saved != null && "cam".equals(saved.getString("role")));
         askNotificationPermission();
         loop.postDelayed(stallCheck, 30_000);
     }
 
+    private void openHome(boolean resumeCam) {
+        web.loadUrl(HOME + "?app=android&t=" + System.currentTimeMillis() + (resumeCam ? "&resume=cam" : ""));
+    }
+
+    /**
+     * 카메라로 쓰는 동안에는 다른 앱으로 넘어가거나 화면이 꺼져도 웹 화면에 '보이는 중'이라고 알린다.
+     * 웹 화면은 안 보인다고 여기면 영상을 정지 화면으로 굳히고 타이머를 늦춰서 감지·녹화가 멈춘다.
+     */
+    private class StayWebView extends WebView {
+        private int real = View.GONE;
+        StayWebView() { super(MainActivity.this); }
+
+        @Override protected void onWindowVisibilityChanged(int v) {
+            real = v;
+            super.onWindowVisibilityChanged("cam".equals(watchingRole) ? View.VISIBLE : v);
+        }
+
+        /** 역할이 바뀌면(카메라 시작·끄기) 실제 상태에 맞춰 다시 알린다 */
+        void sync() { onWindowVisibilityChanged(real); }
+    }
+
+    private void tellBackground(boolean bg) {
+        if (web != null) web.evaluateJavascript("window.dispatchEvent(new CustomEvent('salpimbg',{detail:" + bg + "}))", null);
+    }
+
     @SuppressLint({"SetJavaScriptEnabled", "JavascriptInterface"})
     private void makeWebView() {
-        web = new WebView(this);
+        web = new StayWebView();
         web.setBackgroundColor(Color.parseColor("#101114"));
         root.addView(web, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         WebSettings s = web.getSettings();
@@ -115,11 +142,11 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail detail) {
-                // 웹 화면 처리가 죽으면 새로 만들어 다시 연다
+                // 웹 화면 처리가 죽으면 새로 만들어 다시 연다(카메라로 쓰던 중이면 카메라까지 이어서)
                 root.removeView(web);
                 web.destroy();
                 makeWebView();
-                web.loadUrl(HOME + "?app=android&t=" + System.currentTimeMillis());
+                openHome("cam".equals(watchingRole));
                 return true;
             }
         });
@@ -193,6 +220,8 @@ public class MainActivity extends Activity {
             runOnUiThread(() -> {
                 watchingRole = role == null ? "" : role;
                 lastAlive = 0; stallNotified = false;
+                if (web != null) web.sync();
+                if (stopped) tellBackground(true);   // 뒤에서 다시 열린 경우
                 if (watchingRole.isEmpty()) WatchService.stop(MainActivity.this);
                 else { WatchService.start(MainActivity.this, watchingRole); askBatteryExemption(); }
             });
@@ -265,6 +294,15 @@ public class MainActivity extends Activity {
         super.onResume();
         inFront = true;
         Notifs.clearAlerts(this);
+    }
+
+    @Override protected void onStart() { super.onStart(); stopped = false; tellBackground(false); }
+
+    @Override protected void onStop() { stopped = true; tellBackground(true); super.onStop(); }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putString("role", watchingRole);   // 폰을 접고 펴는 등으로 화면이 새로 만들어져도 카메라를 이어서 켠다
     }
 
     @Override protected void onPause() {

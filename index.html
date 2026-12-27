@@ -335,10 +335,11 @@ button{-webkit-touch-callout:none}
     <div class="card warnbox">
       <h2 style="color:var(--warn)">계속 켜두려면</h2>
       <ul class="small" style="margin:0;padding-left:18px">
-        <li>다른 앱으로 넘어가거나 전원 버튼으로 화면을 끄면 카메라가 멈춥니다. 대신 <b>화면 어둡게</b>를 쓰세요.</li>
+        <li id="camStayTip">다른 앱으로 넘어가거나 전원 버튼으로 화면을 끄면 카메라가 멈춥니다. 대신 <b>화면 어둡게</b>를 쓰세요.</li>
         <li>충전기를 연결해 두세요. 설정 › 배터리 › 배터리 보호(최대 80%)를 켜면 배터리에 덜 부담됩니다.</li>
         <li>후면 카메라가 화질과 어두운 곳 성능이 더 좋습니다.</li>
       </ul>
+      <button id="camPipBtn" hidden style="width:100%;margin-top:10px">⧉ 작은 화면으로 띄우고 다른 앱 쓰기</button>
       <p class="hint" id="wakeNote" style="margin:8px 0 0"></p>
     </div>
   </div>
@@ -491,7 +492,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.24-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2026.12.27-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7, vibe: true };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -927,6 +928,8 @@ if (NATIVE && !('wakeLock' in navigator)) {   // 앱 안의 웹 화면에는 화
   } } });
 }
 const notiGranted = () => NATIVE ? NATIVE.canNotify() : ('Notification' in window && Notification.permission === 'granted');
+// 카메라 영상을 화면(video)을 거치지 않고 바로 읽을 수 있는지. 안드로이드는 화면을 벗어나면 video를 정지 화면으로 굳혀 두므로 이게 있어야 뒤에서도 감지된다
+const CAN_READ_TRACK = typeof MediaStreamTrackProcessor === 'function';
 // 진동은 안드로이드 기기에서만 실제로 울린다.
 // PC 크롬은 진동 기능이 '있다'고 대답하지만 진동 장치가 없어서, 진동 모드로 두면 아무 알림도 없게 된다.
 const CAN_VIBRATE = 'vibrate' in navigator && IS_ANDROID;
@@ -1116,6 +1119,8 @@ const Cam = {
     $('#dimClock').textContent = hhmm(Date.now());
     renderEvents($('#camEvents'), this.events.slice(0, 5));
     this.armAutoDim();
+    diag(`카메라 시작 (버전 ${APP_VER}${NATIVE ? ', 앱' : ', 브라우저'})`);
+    if (this.behind) this.leave();   // 앱이 뒤에서 다시 연 경우
   },
 
   videoConstraints() {
@@ -1197,14 +1202,86 @@ const Cam = {
   },
 
   async recoverCamera() {
-    if (!this.running) return;
+    if (!this.running || Date.now() - (this._recAt || 0) < 20000) return;   // 이미 다시 여는 중
+    clearTimeout(this.recTimer);
+    this._recAt = Date.now();
     setStatus($('#camDot'), $('#camStatus'), 'bad', '카메라가 멈췄습니다. 다시 여는 중…');
     try {
       this.stream?.getTracks().forEach(t => t.stop());
       await this.openStream();
+      if (!this.running) { this.stream.getTracks().forEach(t => t.stop()); return; }   // 여는 사이에 껐으면 카메라를 놓는다
+      this.resetBg?.();
       this.replaceTracks();
       this.refreshStatus();
-    } catch { setTimeout(() => this.recoverCamera(), 5000); }
+      diag('카메라를 다시 열었음');
+    } catch (e) {
+      diag('카메라 다시 열기 실패: ' + (e?.name || e));
+      this.recTimer = setTimeout(() => this.recoverCamera(), 5000);
+    } finally { this._recAt = 0; }
+  },
+
+  /* ---- 화면을 벗어난 동안에도 계속 지켜보기 ---- */
+  // 다른 앱으로 넘어갔거나 화면이 꺼진 상태. 새 앱은 웹 화면을 '보이는 중'으로 유지하므로 앱이 따로 알려 준다(salpimbg)
+  get behind() { return document.visibilityState !== 'visible' || !!this.nativeBg; },
+  setAway(on) {
+    if (!!this.away === on) return;
+    this.away = on; this.broadcast({ t: 'away', on });
+    diag(on ? '카메라 영상이 멈춤' : '카메라 영상이 다시 들어옴');
+  },
+  leave() {   // 화면을 벗어남
+    this.misses = 0; this.leftAt = Date.now();
+    // 안드로이드 브라우저와 아이폰은 화면을 벗어나면 카메라를 바로 멈춘다 → 웹까지 멈추기 전에 보는 기기에 알림.
+    // 나머지(살핌 안드로이드 앱, PC, 작은 화면)는 계속 돌고, 실제로 영상이 끊겼을 때만 checkBehind가 알린다
+    const stays = CAN_READ_TRACK && (window.SalpimAndroid || IS_DESKTOP || document.pictureInPictureElement);
+    if (!stays && !window.SalpimAndroid) this.setAway(true);
+    this.syncPump();
+  },
+  back() {   // 돌아옴
+    this.syncPump(); this.setAway(false);
+    this.keepAwake();
+    $('#camVideo').play().catch(() => {});
+    const vt = this.stream?.getVideoTracks()[0];
+    if (!vt || vt.readyState === 'ended') this.recoverCamera();
+    if (this.peer?.disconnected && !this.peer.destroyed) this.peer.reconnect();
+  },
+  syncPump() {
+    const tr = this.running && this.behind && CAN_READ_TRACK ? this.stream?.getVideoTracks()[0] : null;
+    const want = tr?.readyState === 'live' ? tr : null;
+    if ((this.pump?.track || null) === want) return;
+    this.pump?.reader.cancel().catch(() => {});
+    this.pump = null; this.resetBg?.();
+    if (want) this.runPump(want);
+  },
+  // 카메라 영상을 한 장씩 바로 읽어 감지한다. 타이머가 아니라 영상이 들어올 때마다 돌아서 뒤에서도 느려지지 않는다
+  async runPump(track) {
+    let p;
+    try { p = { track, reader: new MediaStreamTrackProcessor({ track }).readable.getReader(), last: 0 }; } catch (e) { diag('영상 직접 읽기 실패: ' + (e?.name || e)); return; }
+    this.pump = p;
+    try {
+      for (;;) {
+        const { value: f, done } = await p.reader.read();
+        if (done) break;
+        try {
+          if (this.pump !== p) break;
+          const now = this.frameAt = Date.now();
+          if (now - p.last >= 230) { p.last = now; this.detect?.(f); }
+        } finally { f.close(); }
+      }
+    } catch (e) { console.warn('pump', e); }
+    if (this.pump === p) this.pump = null;   // 영상이 끊김 → 다음 점검 때 다시 붙인다
+  },
+  checkBehind() {   // 1초마다: 벗어난 동안 영상이 정말 들어오는지
+    this.syncPump();
+    if (!this.behind || !CAN_READ_TRACK) return;
+    if (Date.now() - (this.frameAt || 0) < 3000) {
+      this.misses = 0;
+      if (Date.now() - (this.leftAt || 0) > 5000) this.setAway(false);   // 벗어난 직후의 남은 영상은 치지 않는다
+      return;
+    }
+    this.misses = (this.misses || 0) + 1;
+    if (this.misses < 5) return;             // 휴대폰이 잠깐 멈췄다 깨어난 것은 봐준다
+    this.setAway(true);
+    if (this.misses % 15 === 5) this.recoverCamera();   // 다른 앱이 카메라를 가져갔을 수 있다 → 가끔 다시 열어 본다
   },
 
   replaceTracks() {
@@ -1397,9 +1474,13 @@ const Cam = {
     const video = $('#camVideo');
     this.resetBg = () => { bg = null; prev = null; streak = 0; };
     this.timers.push(setInterval(() => {
+      if (this.pump) return;   // 화면을 벗어난 동안은 runPump가 직접 읽은 영상으로 감지
       if (video.readyState < 2 || !video.videoWidth) { bg = null; return; }
+      this.detect(video);
+    }, 250));
+    this.detect = src => {
       if (Date.now() < (this.shakeUntil || 0)) { this.resetBg(); return; }   // 진동으로 흔들리는 화면은 보지 않고, 가라앉은 화면부터 새로 비교
-      ctx.drawImage(video, 0, 0, W, H);
+      ctx.drawImage(src, 0, 0, W, H);
       const d = ctx.getImageData(0, 0, W, H).data, cur = new Float32Array(N);
       for (let i = 0, j = 0; i < N; i++, j += 4) cur[i] = (d[j] * 77 + d[j + 1] * 150 + d[j + 2] * 29) / 256;
       if (!bg) { bg = Float32Array.from(cur); prev = cur; return; }
@@ -1421,7 +1502,7 @@ const Cam = {
         if (fresh || live > thr * 0.5) this.fire('motion');
       }
       for (let i = 0; i < N; i++) bg[i] += (cur[i] - bg[i]) * 0.15;   // 약 2초면 새 장면에 적응
-    }, 250));
+    };
   },
 
   // 감지 영역 → 축소 화면(80×60)에서 볼 점 목록. 카메라 화면에도 영역을 그려 보여줌
@@ -1510,6 +1591,8 @@ const Cam = {
     $('#statMotion').textContent = Math.round(m * 100) + '%';
     $('#statBatt').textContent = b ? Math.round(b.level * 100) + '%' + (b.charging ? '⚡' : '') : '–';
     this.broadcast({ t: 'lv', m: Math.round(m * 1000) / 1000 });
+    this.checkBehind();
+    try { NATIVE?.alive?.(); } catch {}   // 앱: 오래 소식이 없으면 앱이 '감시가 멈췄습니다' 알림
     if (++this._n % 10 === 0) {
       this.sendStatus();
       if (this.peer?.disconnected && !this.peer.destroyed) this.peer.reconnect();
@@ -1558,7 +1641,9 @@ const Cam = {
     if (this.rec) { Rec.stop(this.rec); this.rec = null; this.renderRec(); }   // 끄기 전에 녹화분을 저장
     this.running = false;
     this.timers.forEach(clearInterval); this.timers = [];
-    clearTimeout(this.retryTimer); clearTimeout(this.dimTimer);
+    clearTimeout(this.retryTimer); clearTimeout(this.dimTimer); clearTimeout(this.recTimer);
+    this.syncPump(); this.away = false;
+    if (document.pictureInPictureElement === $('#camVideo')) document.exitPictureInPicture().catch(() => {});
     for (const id of [...this.viewers.keys()]) this.dropViewer(id);
     try { this.peer?.destroy(); } catch {}
     this.stream?.getTracks().forEach(t => t.stop());
@@ -1574,6 +1659,12 @@ $('#camStop').onclick = () => { if (confirm('카메라를 끌까요?')) Cam.stop
 $('#camFlip').onclick = () => Cam.flip();
 $('#camShot').onclick = () => Cam.shot();
 $('#camRec').onclick = () => Cam.toggleRec();
+if (window.SalpimAndroid) $('#camStayTip').innerHTML = '다른 앱을 쓰거나 화면을 꺼도 계속 지켜봅니다. 다만 최근 앱 목록에서 살핌을 <b>밀어서 닫거나</b>, 카메라 앱·영상통화처럼 <b>다른 앱이 카메라를 쓰면</b> 멈춥니다.';
+else if (IS_ANDROID && CAN_READ_TRACK && document.pictureInPictureEnabled) {   // 안드로이드 브라우저: 작은 화면으로 떠 있으면 카메라를 멈추지 않는다
+  $('#camPipBtn').hidden = false;
+  $('#camPipBtn').onclick = () => $('#camVideo').requestPictureInPicture().catch(() => { $('#wakeNote').textContent = '작은 화면을 띄우지 못했습니다.'; });
+  $('#camVideo').addEventListener('leavepictureinpicture', () => { if (Cam.running && Cam.behind) Cam.leave(); });
+}
 $('#camMicSw').onchange = e => Cam.setMic(e.target.checked);
 $('#camZoneBtn').onclick = () => Cam.startZoneEdit();
 // 카메라 기기에서 소리: 켜기/끄기, 소리 고르기(누르면 미리 듣기), 크기
@@ -2077,7 +2168,7 @@ const View = {
       if (isSel) this.renderHints();
       if (d.on) {
         this.signal(L.cfg.gap);
-        this.notify(`살핌 · ${this.camLabel(L)} 카메라가 멈췄습니다`, '카메라 기기에서 다른 화면으로 넘어갔습니다. 카메라 기기에서 앱으로 돌아가 주세요.', 'salpim-away-' + L.code, L.cfg.gap);
+        this.notify(`살핌 · ${this.camLabel(L)} 카메라가 멈췄습니다`, '카메라 기기에서 다른 화면으로 넘어갔거나 다른 앱이 카메라를 쓰고 있습니다. 카메라 기기에서 살핌으로 돌아가 주세요.', 'salpim-away-' + L.code, L.cfg.gap);
       }
     }
   },
@@ -2538,8 +2629,8 @@ $('#notiBtn').onclick = async () => {
   if (NATIVE) { NATIVE.requestNotify(); return; }   // 앱: 안드로이드 알림 권한 묻기(거절했으면 설정 화면)
   try { await Notification.requestPermission(); } catch {} View.syncNotiBtn();
 };
-window.addEventListener('salpimnative', () => View.syncNotiBtn());
-window.addEventListener('salpimwake', () => { diag('앱이 멈춘 화면을 깨움'); if (View.running) View.checkAlive(); });   // 앱에서 알림 권한을 바꾼 뒤
+window.addEventListener('salpimnative', () => View.syncNotiBtn());   // 앱에서 알림 권한을 바꾼 뒤
+window.addEventListener('salpimwake', () => { diag('앱이 멈춘 화면을 깨움'); if (View.running) View.checkAlive(); if (Cam.running) { Cam.checkBehind(); if (Cam.peer?.disconnected && !Cam.peer.destroyed) Cam.peer.reconnect(); } });
 // 말하기: 누르고 있는 동안
 (() => {
   const b = $('#talkBtn');
@@ -2549,22 +2640,21 @@ window.addEventListener('salpimwake', () => { diag('앱이 멈춘 화면을 깨�
 })();
 
 /* ---------- 화면 복귀 시 점검 ---------- */
+window.addEventListener('salpimbg', e => {   // 앱: 카메라로 쓰는 중 화면을 벗어남/돌아옴
+  if (Cam.nativeBg === !!e.detail) return;
+  Cam.nativeBg = !!e.detail;
+  if (!Cam.running) return;
+  diag(Cam.nativeBg ? '앱이 뒤로 감' : '앱이 앞으로 옴');
+  if (Cam.nativeBg) Cam.leave(); else if (!Cam.behind) Cam.back();
+});
 document.addEventListener('visibilitychange', () => {
   if (View.running || Cam.running) diag(document.visibilityState === 'visible' ? '화면 켜짐/돌아옴' : '화면 꺼짐/다른 앱');
   if (document.visibilityState !== 'visible') {
     if (View.running) View.talk(false);
-    // 카메라 기기가 화면을 벗어나면 안드로이드가 카메라를 멈춘다 → 보는 기기에 바로 알림
-    // (설치형 앱은 화면이 꺼져도 카메라가 계속 돌기 때문에 알리지 않는다)
-    if (Cam.running && (!NATIVE || IS_IOS_APP)) { Cam.away = true; Cam.broadcast({ t: 'away', on: true }); }
+    if (Cam.running) Cam.leave();
     return;
   }
-  if (Cam.running && Cam.away) { Cam.away = false; Cam.broadcast({ t: 'away', on: false }); }
-  if (Cam.running) {
-    Cam.keepAwake();
-    const vt = Cam.stream?.getVideoTracks()[0];
-    if (!vt || vt.readyState === 'ended') Cam.recoverCamera();
-    if (Cam.peer?.disconnected && !Cam.peer.destroyed) Cam.peer.reconnect();
-  }
+  if (Cam.running && !Cam.behind) Cam.back();
   if (View.running) {
     View.audioCtx?.resume?.();
     View.applyKeepOn();
@@ -2581,6 +2671,10 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 setInterval(() => { if (View.running) View.renderAllEvents(); }, 60000);
+if (NATIVE && /[?&]resume=cam\b/.test(location.search)) {   // 앱이 카메라로 쓰던 웹 화면을 다시 연 경우 → 바로 이어서 카메라 시작
+  history.replaceState(null, '', location.pathname + location.search.replace(/&resume=cam\b/, ''));
+  diag('앱이 화면을 다시 열어 카메라를 이어서 시작'); Cam.start();
+}
 try { if (sessionStorage.getItem('salpim.auto') === 'cam') { sessionStorage.removeItem('salpim.auto'); Cam.start(); } } catch {}
 </script>
 </body>
