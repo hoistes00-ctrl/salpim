@@ -308,6 +308,9 @@ button{-webkit-touch-callout:none}
     </div>
     <div class="card">
       <div class="set"><label for="camVibeSw">📳 감지되면 이 기기에서도 진동<br><span class="hint" id="camVibeHint">진동하는 1~2초 동안은 흔들림을 움직임으로 잘못 알지 않게 감지를 쉽니다</span></label><input type="checkbox" class="switch" id="camVibeSw"></div>
+      <div id="camVibePick" style="padding-bottom:10px"><div class="hint" style="margin:4px 0 6px">이 기기의 진동 패턴과 세기 · 누르면 울려 봅니다</div>
+        <div class="soundgrid" id="camVibeGrid"></div>
+        <div class="slider" style="padding:10px 0 4px"><input type="range" id="camVibeLv" min="1" max="10" step="1"><div class="row"><span class="grow">약하게</span><span>세게</span></div></div></div>
       <div class="set"><label for="camBeepSw">🔔 감지되면 이 기기에서도 소리<br><span class="hint">반려동물·현관 경보용 · 아기 방에서는 꺼 두세요</span></label><input type="checkbox" class="switch" id="camBeepSw"></div>
       <div class="hint" style="margin:4px 0 6px">이 기기에서 낼 소리 · 누르면 들려줍니다 (보는 기기의 📢 소리 울리기에도 쓰입니다)</div>
       <div class="soundgrid" id="camSoundGrid"></div>
@@ -425,6 +428,11 @@ button{-webkit-touch-callout:none}
         <button class="ghost small" id="zoneEditBtn" style="flex:none;padding:8px 12px">✏️ 영역 정하기</button>
       </div>
       <div class="set"><label for="cVibe">📳 감지되면 카메라 기기에서도 진동<br><span class="hint">카메라로 쓰는 안드로이드 휴대폰에서 울립니다</span></label><input type="checkbox" class="switch" id="cVibe"></div>
+      <div class="set" style="display:block" id="cVibePick">
+        <div style="margin-bottom:6px">카메라 기기의 진동 패턴과 세기 <span class="hint">누르면 이 기기에서 미리 울려 봅니다</span></div>
+        <div class="soundgrid" id="cVibeGrid"></div>
+        <div class="slider" style="padding:10px 0 4px"><input type="range" id="cVibeLv" min="1" max="10" step="1"><div class="row"><span class="grow">약하게</span><span>세게</span></div></div>
+      </div>
       <div class="set"><label for="cBeep">🔔 감지되면 카메라 기기에서도 소리<br><span class="hint">반려동물·현관 경보용 · 아기 방에서는 꺼 두세요</span></label><input type="checkbox" class="switch" id="cBeep"></div>
       <div class="set" style="display:block">
         <div style="margin-bottom:6px">카메라 기기에서 낼 소리 <span class="hint">📢 소리 울리기에도 쓰입니다 · 누르면 이 기기에서 미리 들려줍니다</span></div>
@@ -446,6 +454,11 @@ button{-webkit-touch-callout:none}
         <div style="margin-bottom:6px">이 기기의 알림 방식 <span class="hint" id="modeHint"></span></div>
         <div class="seg" id="modeSeg"><button data-m="vibe">📳 진동</button><button data-m="beep">🔔 알림음</button><button data-m="both">📳+🔔 둘 다</button></div>
         <p class="hint" style="margin:6px 0 0">🎧 블루투스 이어폰을 연결하면 알림음과 실시간 소리가 이어폰으로 나옵니다. 이어폰의 재생/정지 버튼으로 실시간 소리를 켜고 끌 수 있습니다.</p>
+        <div id="vibePick">
+          <div class="hint" style="margin:10px 0 6px">진동 패턴과 세기 · 누르면 울려 봅니다</div>
+          <div class="soundgrid" id="vibeGrid"></div>
+          <div class="slider" style="padding:10px 0 4px"><input type="range" id="vibeLv" min="1" max="10" step="1"><div class="row"><span class="grow">약하게</span><span>세게</span></div></div>
+        </div>
         <button class="ghost" id="vibeTest" style="width:100%;margin-top:8px">📳 진동 시험해 보기</button>
         <p class="hint" id="vibeResult" hidden style="margin:6px 0 0"></p>
         <div id="soundPick" hidden>
@@ -492,8 +505,8 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.27-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
-const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7, vibe: true };
+const APP_VER = '2026.12.30-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7, vibe: true, vibePat: 'heart', vibeLv: 10 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
    (세로 영상이면 18×32, 가로 영상이면 32×18 → 칸이 정사각형에 가깝게).
@@ -608,7 +621,6 @@ function drawZone(canvas, video, has, editing, ZW, ZH) {
   g.stroke();
 }
 const GAPS = [1, 3, 10, 30, 60];   // 다시 알림 간격(초). 1초 = 계속 움직이는 동안 1초마다
-const vibePattern = gap => gap <= 1 ? [300, 100, 300] : [400, 150, 400, 150, 400];   // 1초 간격이면 진동도 짧게
 
 /* ---------- 알림음 (기기 안에서 합성 · 파일 없음) ---------- */
 function tone(ac, out, t, f, dur, { type = 'sine', vol = 0.3, f2 = 0, hold = false } = {}) {
@@ -621,6 +633,55 @@ function tone(ac, out, t, f, dur, { type = 'sine', vol = 0.3, f2 = 0, hold = fal
   g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g); g.connect(out); o.start(t); o.stop(t + dur + 0.05);
 }
+/* ---------- 진동 패턴 ----------
+   [울림, 쉼, 울림, …] 밀리초. 다른 앱 알림과 헷갈리지 않는 박자로, 1.5초를 넘지 않게(카메라 기기는 진동하는 동안 감지를 쉰다) */
+const VIBES = {
+  heart:  { label: '💓 두근두근', p: [120, 100, 300, 350, 120, 100, 300] },
+  gallop: { label: '🐎 다그닥',   p: [80, 70, 80, 70, 220, 200, 80, 70, 80, 70, 220] },
+  knock:  { label: '🚪 똑똑 똑',  p: [100, 110, 100, 380, 100, 110, 100, 380, 100] },
+  grow:   { label: '🌊 점점 길게', p: [70, 90, 140, 90, 260, 90, 550] },
+  rapid:  { label: '⚡ 따다다다', p: [60, 50, 60, 50, 60, 50, 60, 50, 60, 50, 60, 150, 500] },
+  long:   { label: '🚨 길게 두 번', p: [600, 200, 600] },
+};
+const vibeLv = v => v >= 1 && v <= 10 ? Math.round(v) : 10;
+function vibePattern(pat, gap) {
+  const p = (VIBES[pat] || VIBES.heart).p;
+  if (gap > 1) return p;
+  const out = []; let t = 0;   // 1초 간격이면 진동도 짧게 (앞부분만)
+  for (const x of p) { if (t + x > 800) break; out.push(x); t += x; }
+  if (out.length % 2 === 0) out.pop();
+  return out;
+}
+// 웹 진동에는 세기가 없어서, 울림을 잘게 끊어 약하게 느껴지도록 한다 (크롬은 99칸까지만 받는다)
+function softVibe(p, lv) {
+  lv = vibeLv(lv);
+  if (lv >= 10) return p;
+  const T = 40, on = Math.round(T * (0.25 + 0.65 * (lv - 1) / 8)), out = [];
+  p.forEach((ms, i) => {
+    if (i % 2) { out[out.length - 1] += ms; return; }
+    for (let k = 0, n = Math.max(1, Math.round(ms / T)); k < n; k++) out.push(on, T - on);
+  });
+  out.pop();
+  return out;
+}
+// 고른 패턴과 세기로 이 기기를 진동. 받아들여졌으면 울리는 시간(ms), 아니면 0
+function buzz(pat, lv, gap = 3) {
+  if (!CAN_VIBRATE) return 0;
+  const p = vibePattern(pat, gap), soft = softVibe(p, lv);
+  let ok = false;
+  try { ok = NATIVE?.buzz ? NATIVE.buzz(p.join(','), vibeLv(lv), soft.join(',')) === true : NATIVE?.vibrate?.(soft.join(',')) === true; } catch {}   // 앱: 화면이 꺼져 있어도 진동, 실제 세기 조절
+  if (!ok) try { ok = navigator.vibrate(soft) === true; } catch {}
+  return ok ? p.reduce((a, b) => a + b, 0) : 0;
+}
+function vibeButtons(grid, pick) {
+  for (const [k, v] of Object.entries(VIBES)) {
+    const b = document.createElement('button'); b.dataset.v = k; b.textContent = v.label;
+    b.onclick = () => pick(k);
+    grid.append(b);
+  }
+}
+function vibeMark(grid, pat) { for (const b of grid.children) b.classList.toggle('on', b.dataset.v === (VIBES[pat] ? pat : 'heart')); }
+
 const SOUNDS = {
   chime:   { label: '🔔 딩동',   play: (ac, o, t) => { tone(ac, o, t, 880, 0.45); tone(ac, o, t + 0.28, 1175, 0.7); } },
   bell:    { label: '🛎️ 종소리', play: (ac, o, t) => { for (const s of [0, 0.7]) { tone(ac, o, t + s, 1318, 1.1, { vol: 0.3 }); tone(ac, o, t + s, 2637, 0.5, { vol: 0.08 }); tone(ac, o, t + s, 3951, 0.25, { vol: 0.04 }); } } },
@@ -934,7 +995,6 @@ const CAN_READ_TRACK = typeof MediaStreamTrackProcessor === 'function';
 // PC 크롬은 진동 기능이 '있다'고 대답하지만 진동 장치가 없어서, 진동 모드로 두면 아무 알림도 없게 된다.
 const CAN_VIBRATE = 'vibrate' in navigator && IS_ANDROID;
 // 카메라 기기 진동. 진동 → 화면 흔들림 → 또 감지 → 또 진동으로 끝없이 이어지지 않게, 울리는 동안과 멎은 직후에는 감지를 쉰다
-const CAM_VIBE = [400, 150, 400], CAM_VIBE_MS = CAM_VIBE.reduce((a, b) => a + b, 0);
 const CAM_VIBE_SETTLE = 600;   // 진동이 멎고 화면이 가라앉을 때까지
 const CAM_VIBE_GAP = 2500;     // 다시 알림이 1초 간격이어도 진동은 이보다 자주 울리지 않는다 (감지를 쉬는 시간이 길어지지 않게)
 let DEVICE_NAME = IS_IOS ? (IS_IPAD ? '아이패드' : '아이폰') : IS_DESKTOP ? 'PC' : IS_BIG ? '태블릿' : '폰';
@@ -1412,6 +1472,8 @@ const Cam = {
       if (GAPS.includes(c.gap)) n.gap = c.gap;
       if (c.zone === null) n.zone = null; else if (zoneValid(c.zone)) n.zone = zoneNorm(c.zone);   // 감지 영역
       if (typeof c.beep === 'boolean') n.beep = c.beep;                                             // 감지되면 이 기기에서도 소리
+      if (VIBES[c.vibePat]) n.vibePat = c.vibePat;
+      if (c.vibeLv >= 1 && c.vibeLv <= 10) n.vibeLv = Math.round(c.vibeLv);
       if (typeof c.vibe === 'boolean') n.vibe = c.vibe;                                             // 감지되면 이 기기에서도 진동
       if (SOUNDS[c.beepSound]) n.beepSound = c.beepSound;
       if (c.beepVol >= 1 && c.beepVol <= 10) n.beepVol = Math.round(c.beepVol);
@@ -1551,21 +1613,21 @@ const Cam = {
 
   /* ---- 이 기기(카메라)에서 소리 내기 ---- */
   playBeep() { playSound(this.ac, SOUNDS[this.cfg.beepSound] ? this.cfg.beepSound : 'chime', this.cfg.beepVol || 7); },
-  vibrate() {   // 이 기기 진동. 실제로 울렸으면 true
-    if (!CAN_VIBRATE) return false;
+  vibrate(test) {   // 이 기기 진동. 실제로 울렸으면 true
     const now = Date.now();
-    if (now - (this.lastVibe || 0) < CAM_VIBE_GAP) return false;
-    let ok = false;
-    try { ok = NATIVE?.vibrate?.(CAM_VIBE.join(',')) === true; } catch {}   // 앱: 화면이 꺼져 있어도 진동
-    if (!ok) try { ok = navigator.vibrate(CAM_VIBE) === true; } catch {}
-    if (ok) { this.lastVibe = now; this.shakeUntil = now + CAM_VIBE_MS + CAM_VIBE_SETTLE; }
-    return ok;
+    if (!test && now - (this.lastVibe || 0) < CAM_VIBE_GAP) return false;
+    const ms = buzz(this.cfg.vibePat, this.cfg.vibeLv);
+    if (ms) { this.lastVibe = now; this.shakeUntil = now + ms + CAM_VIBE_SETTLE; }
+    return ms > 0;
   },
   saveCfg() { store.set('cfg', this.cfg); this.broadcast({ t: 'cfg', cfg: this.cfg }); },
   renderBeep() {
     $('#camBeepSw').checked = !!this.cfg.beep;
     $('#camVibeSw').checked = CAN_VIBRATE && !!this.cfg.vibe;
     $('#camVibeSw').disabled = !CAN_VIBRATE;
+    $('#camVibePick').hidden = !CAN_VIBRATE || !this.cfg.vibe;
+    vibeMark($('#camVibeGrid'), this.cfg.vibePat);
+    $('#camVibeLv').value = vibeLv(this.cfg.vibeLv);
     if (!CAN_VIBRATE) $('#camVibeHint').textContent = '이 기기에서는 진동을 쓸 수 없습니다 (안드로이드 휴대폰만 됩니다)';
     for (const b of document.querySelectorAll('#camSoundGrid button')) b.classList.toggle('on', b.dataset.s === (this.cfg.beepSound || 'chime'));
     $('#camVol').value = this.cfg.beepVol || 7;
@@ -1673,7 +1735,9 @@ for (const [k, snd] of Object.entries(SOUNDS)) {
   b.onclick = () => { Cam.cfg.beepSound = k; Cam.saveCfg(); Cam.renderBeep(); Cam.ac?.resume?.(); Cam.playBeep(); };
   $('#camSoundGrid').append(b);
 }
-$('#camVibeSw').onchange = e => { Cam.cfg.vibe = e.target.checked; Cam.saveCfg(); if (Cam.cfg.vibe) Cam.vibrate(); };   // 켜면 한 번 울려서 확인
+$('#camVibeSw').onchange = e => { Cam.cfg.vibe = e.target.checked; Cam.saveCfg(); Cam.renderBeep(); if (Cam.cfg.vibe) Cam.vibrate(true); };   // 켜면 한 번 울려서 확인
+vibeButtons($('#camVibeGrid'), k => { Cam.cfg.vibePat = k; Cam.saveCfg(); Cam.renderBeep(); Cam.vibrate(true); });
+$('#camVibeLv').onchange = e => { Cam.cfg.vibeLv = +e.target.value; Cam.saveCfg(); Cam.vibrate(true); };
 $('#camBeepSw').onchange = e => { Cam.cfg.beep = e.target.checked; Cam.saveCfg(); };
 $('#camVol').oninput = e => { Cam.cfg.beepVol = +e.target.value; };
 $('#camVol').onchange = () => { Cam.saveCfg(); Cam.ac?.resume?.(); Cam.playBeep(); };
@@ -1716,7 +1780,7 @@ const View = {
   mic: null, silentTrack: null, micTrack: null,
   // 알림 방식 기본값은 진동. 사용자가 직접 고른 적이 있을 때만(modeChosen) 저장값을 따른다
   local: (() => {
-    const l = { alertMode: 'vibe', keepOn: IS_BIG && !IS_DESKTOP, listen: true, listenVol: 8, ...store.get('viewLocal', {}) };
+    const l = { alertMode: 'vibe', keepOn: IS_BIG && !IS_DESKTOP, listen: true, listenVol: 8, vibePat: 'heart', vibeLv: 10, ...store.get('viewLocal', {}) };
     if (!l.modeChosen) l.alertMode = 'vibe';
     if (!CAN_VIBRATE) l.alertMode = 'beep';   // 진동이 없는 기기(PC·아이폰·아이패드)는 알림음으로
     return l;
@@ -1737,6 +1801,10 @@ const View = {
     this.layout(); this.renderStatus(); this.renderHints(); this.renderTalkBtn(); this.renderAllEvents(); this.ringState();
   },
   saveLocal() { store.set('viewLocal', this.local); },
+  syncAlertVibe() {   // 앱: 화면이 꺼져 있을 때 오는 휴대폰 알림도 고른 진동으로
+    const p = vibePattern(this.local.vibePat, 3), lv = vibeLv(this.local.vibeLv);
+    try { NATIVE?.setAlertVibe?.(p.join(','), lv, softVibe(p, lv).join(',')); } catch {}
+  },
 
   start(code) {
     const codes = pickedViewCodes();
@@ -1757,6 +1825,7 @@ const View = {
     this.registerSW();
     this.connectPeer();
     this.watchdog = setInterval(() => this.checkAlive(), 3000);
+    this.syncAlertVibe();
     NATIVE?.setWatching('view');   // 앱: 화면이 꺼져도 연결·알림 유지 (직접 끝낼 때까지)
     diag(`보기 시작 (버전 ${APP_VER}${NATIVE ? ', 앱' : ', 브라우저'}, 알림 ${notiGranted() ? '허용' : '꺼짐'})`); this.lastAlive = 0;
     store.set('role', 'view');
@@ -2225,7 +2294,7 @@ const View = {
     const why = !this.swReg ? '서비스 워커 없음' : !('Notification' in window) ? '알림 미지원' : Notification.permission !== 'granted' ? '알림 권한 없음' : document.visibilityState === 'visible' ? '화면에 보이는 중' : '';
     diag(`휴대폰 알림 ${why ? '안 보냄' : '보냄'}: ${title}${why ? ' (' + why + ')' : ''}`);
     if (why) return false;
-    this.swReg.showNotification(title, { body, tag, renotify: true, vibrate: vibePattern(gap || 3) }).catch(e => diag('알림 실패: ' + (e?.message || e)));
+    this.swReg.showNotification(title, { body, tag, renotify: true, vibrate: softVibe(vibePattern(this.local.vibePat, gap || 3), this.local.vibeLv) }).catch(e => diag('알림 실패: ' + (e?.message || e)));
     return true;
   },
 
@@ -2233,8 +2302,7 @@ const View = {
     gap = gap || this.L?.cfg.gap || 3;
     const mode = this.local.alertMode;
     if (mode === 'beep') { this.beep(); return true; }
-    let ok = false;
-    try { ok = navigator.vibrate?.(vibePattern(gap)) === true; } catch {}
+    const ok = buzz(this.local.vibePat, this.local.vibeLv, gap) > 0;
     if (mode === 'both') { this.beep(); return ok; }   // 진동 + 알림음 (이어폰이 연결돼 있으면 소리는 이어폰으로)
     if (!ok) {   // 브라우저가 진동을 거부하면 조용히 넘어가지 않고 알림음으로 대신
       this.beep();
@@ -2363,7 +2431,7 @@ const View = {
     };
     const cfg = () => this.L?.cfg;
     $('#cMotion').onchange = e => { if (cfg()) { cfg().motion = e.target.checked; send(); } };
-    $('#cVibe').onchange = e => { if (cfg()) { cfg().vibe = e.target.checked; send(); } };
+    $('#cVibe').onchange = e => { if (cfg()) { cfg().vibe = e.target.checked; this.fillSettings(); send(); } };
     $('#cBeep').onchange = e => { if (cfg()) { cfg().beep = e.target.checked; send(); } };
     for (const [k, snd] of Object.entries(SOUNDS)) {
       const b = document.createElement('button'); b.dataset.s = k; b.textContent = snd.label;
@@ -2387,6 +2455,11 @@ const View = {
       grid.append(b);
     }
     $('#vibeTest').onclick = () => this.testVibe();
+    const vibeSaved = () => { this.saveLocal(); this.syncAlertVibe(); this.fillSettings(); buzz(this.local.vibePat, this.local.vibeLv); };
+    vibeButtons($('#vibeGrid'), k => { this.local.vibePat = k; vibeSaved(); });
+    $('#vibeLv').onchange = e => { this.local.vibeLv = +e.target.value; vibeSaved(); };
+    vibeButtons($('#cVibeGrid'), k => { if (!cfg()) return; cfg().vibePat = k; this.fillSettings(); send(); buzz(k, cfg().vibeLv); });
+    $('#cVibeLv').onchange = e => { if (!cfg()) return; cfg().vibeLv = +e.target.value; send(); buzz(cfg().vibePat, cfg().vibeLv); };
     $('#cListenVol').oninput = e => { this.local.listenVol = +e.target.value; this.saveLocal(); this.applyListen(); };
     $('#cVol').oninput = e => { this.local.vol = +e.target.value; this.saveLocal(); };
     $('#cVol').onchange = () => this.beep();   // 손을 떼면 그 크기로 미리 듣기
@@ -2397,6 +2470,9 @@ const View = {
     $('#cMotion').checked = c.motion;
     $('#cMotionSens').value = c.motionSens;
     $('#cVibe').checked = !!c.vibe;
+    $('#cVibePick').hidden = !c.vibe;
+    vibeMark($('#cVibeGrid'), c.vibePat);
+    $('#cVibeLv').value = vibeLv(c.vibeLv);
     $('#cBeep').checked = !!c.beep;
     for (const b of document.querySelectorAll('#ringGrid button')) b.classList.toggle('on', b.dataset.s === (c.beepSound || 'chime'));
     $('#ringVol').value = c.beepVol || 7;
@@ -2417,6 +2493,9 @@ const View = {
     $('#modeHint').textContent = !CAN_VIBRATE ? (IS_DESKTOP ? '· PC는 진동이 없어 알림음으로 알립니다' : '· 이 브라우저는 진동을 지원하지 않아 알림음으로 알립니다')
       : !isVibe ? ''
       : this.vibeBlocked || !('vibrate' in navigator) ? '· 이 브라우저가 진동을 막아 알림음으로 대신 울립니다' : '';
+    $('#vibePick').hidden = !CAN_VIBRATE || this.local.alertMode === 'beep';
+    vibeMark($('#vibeGrid'), this.local.vibePat);
+    $('#vibeLv').value = vibeLv(this.local.vibeLv);
     $('#vibeTest').hidden = this.local.alertMode === 'beep' || !('vibrate' in navigator);
     if (!SOUNDS[this.local.sound]) this.local.sound = 'chime';
     if (!(this.local.vol >= 1 && this.local.vol <= 10)) this.local.vol = 7;

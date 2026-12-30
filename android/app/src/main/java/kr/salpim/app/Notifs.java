@@ -15,9 +15,8 @@ import android.os.Build;
 /** 휴대폰 알림: 지켜보는 중 표시(조용히)와 움직임·카메라 멈춤 경보(소리·진동) */
 final class Notifs {
     static final String CH_WATCH = "watch";
-    static final String CH_ALERT = "alert2";
+    static final String CH_ALERT = "alert3";   // 채널은 만든 뒤 진동을 바꿀 수 없어, 앱이 직접 진동하도록 바꾸며 새로 만듦
     static final int ID_WATCH = 1;
-    private static final long[] VIBE = {0, 600, 250, 600, 250, 600};
 
     private Notifs() {}
 
@@ -30,14 +29,14 @@ final class Notifs {
         nm.createNotificationChannel(w);
         NotificationChannel a = new NotificationChannel(CH_ALERT, "움직임·카메라 경보", NotificationManager.IMPORTANCE_HIGH);
         a.setDescription("움직임이 감지되거나 카메라가 멈추면 울립니다");
-        a.enableVibration(true);
-        a.setVibrationPattern(VIBE);
+        a.enableVibration(false);   // 고른 패턴·세기로 Buzz가 울린다
         a.setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION),
                 new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build());
         a.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
         a.setBypassDnd(true);
         nm.createNotificationChannel(a);
+        nm.deleteNotificationChannel("alert2");
     }
 
     static boolean allowed(Context c) {
@@ -64,7 +63,10 @@ final class Notifs {
                 .setAutoCancel(true)
                 .setContentIntent(openApp(c))
                 .build();
-        c.getSystemService(NotificationManager.class).notify(tag == null ? "salpim" : tag, 2, n);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        nm.notify(tag == null ? "salpim" : tag, 2, n);
+        NotificationChannel ch = nm.getNotificationChannel(CH_ALERT);
+        if (ch == null || ch.getImportance() != NotificationManager.IMPORTANCE_NONE) Buzz.playAlert(c);   // 경보 알림을 꺼 두었으면 진동도 안 함
         return true;
     }
 
