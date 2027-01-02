@@ -229,10 +229,10 @@ button{-webkit-touch-callout:none}
 <!-- ============ 홈 ============ -->
 <section id="home" class="wrap">
   <h1>살핌 모니터</h1>
-  <p class="sub">한 기기는 카메라로 두고, 폰이나 탭으로 지켜보세요.</p>
+  <p class="sub">한 기기는 카메라로 두고, 폰·탭·컴퓨터로 지켜보세요.</p>
 
   <button class="role" id="pickCam"><b>📷 이 기기를 카메라로</b><span>집에 세워둘 기기 (폴드)</span></button>
-  <button class="role" id="pickView"><b>👀 이 기기로 보기</b><span>지켜볼 기기 (플립·탭·PC · 카메라 여러 대를 나눠서 보기)</span></button>
+  <button class="role" id="pickView"><b id="pickViewT">👀 이 기기로 보기</b><span>지켜볼 기기 (플립·탭·PC · 카메라 여러 대를 나눠서 보기)</span></button>
 
   <div class="card" id="joinCard" hidden>
     <h2>카메라 코드</h2>
@@ -250,11 +250,21 @@ button{-webkit-touch-callout:none}
     <p class="err small" id="joinErr"></p>
   </div>
 
+  <div class="card" id="pcCard" hidden>
+    <h2>🖥️ 컴퓨터에서 보려면</h2>
+    <ol class="small" style="margin:0;padding-left:18px;color:var(--muted)">
+      <li>지금 보고 있는 폰의 살핌 화면에서 <b>🖥️ 컴퓨터에서도 보기</b>를 누르면 카메라 코드와 링크가 나옵니다.</li>
+      <li>그 링크를 이 컴퓨터에서 열거나, 위 칸에 코드를 입력하고 <b>연결하기</b>를 누르세요. 한 번 연결하면 다음부터는 저장되어 있습니다.</li>
+      <li>폰과 컴퓨터에서 동시에 볼 수 있습니다.</li>
+    </ol>
+    <button class="ghost" id="pcInstall" hidden style="width:100%;margin-top:12px">⬇️ 컴퓨터에 살핌 앱으로 설치 (바탕화면 아이콘으로 열기)</button>
+  </div>
+
   <div class="card">
     <h2>처음 쓰는 경우</h2>
     <ol class="small" style="margin:0;padding-left:18px;color:var(--muted)">
       <li>폴드에서 이 페이지를 열고 <b>카메라로</b>를 누르세요.</li>
-      <li>화면의 코드를 플립이나 탭에 입력하거나, <b>링크 보내기</b>로 전달하세요.</li>
+      <li>화면의 코드를 플립·탭·컴퓨터에 입력하거나, <b>링크 보내기</b>로 전달하세요.</li>
       <li id="browserTip">안드로이드는 크롬, 아이폰·아이패드는 사파리로 열고 카메라·마이크 권한을 허용하세요.</li>
       <li id="iosTip" hidden>아이폰·아이패드: 사파리 아래 <b>공유 버튼(□↑) → 홈 화면에 추가</b>를 한 뒤 홈 화면 아이콘으로 열면 휴대폰 알림도 받을 수 있습니다.</li>
     </ol>
@@ -409,6 +419,16 @@ button{-webkit-touch-callout:none}
     <button id="recBtn"><span class="ic">⏺</span><span class="lb">녹화 시작</span></button>
   </div>
   <div class="wrap" style="padding-top:0">
+    <button class="ghost" id="otherBtn" style="width:100%;margin-bottom:14px"></button>
+    <div class="card" id="otherBox" hidden>
+      <h2 id="otherTitle"></h2>
+      <p class="small" style="margin:0 0 8px">지금 보는 카메라를 다른 기기에서도 함께 봅니다. 링크를 카카오톡 '나와의 채팅' 등으로 보내 그 기기에서 여세요.</p>
+      <button class="primary" id="otherShare" style="width:100%">🔗 링크 보내기</button>
+      <p class="hint" style="margin:12px 0 4px">링크 대신 주소창에 직접 쳐도 됩니다</p>
+      <div class="small" id="otherUrl" style="user-select:all;word-break:break-all"></div>
+      <div id="otherCodes" style="margin-top:6px"></div>
+      <p class="hint" style="margin:10px 0 0">⚠️ 링크나 코드를 아는 사람은 누구나 카메라를 볼 수 있으니 본인과 가족에게만 보내세요.</p>
+    </div>
     <div class="card">
       <h2>다른 앱을 쓰는 동안에도 지켜보려면</h2>
       <ul class="evs" id="bgChecks"></ul>
@@ -505,7 +525,7 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem('salpim.' + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('salpim.' + k, JSON.stringify(v)); } catch {} },
 };
-const APP_VER = '2026.12.30-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
+const APP_VER = '2027.01.02-1';   // 화면 아래에 표시 · 기기끼리 버전이 다르면 경고
 const DEFAULT_CFG = { motion: true, motionSens: 5, quality: 'mid', gap: 3, zone: null, beep: false, beepSound: 'chime', beepVol: 7, vibe: true, vibePat: 'heart', vibeLv: 10 };
 /* ---------- 감지 영역 ----------
    영상을 칸으로 나눠, 칠한 칸에서만 움직임을 본다. 긴 쪽이 32칸이고 짧은 쪽은 영상 비율에 맞춘다
@@ -903,6 +923,17 @@ function pickedViewCodes() {
   const saved = savedViewCodes(), pick = store.get('viewPick', null);
   return (Array.isArray(pick) ? saved.filter(c => pick.includes(c)) : saved).slice(0, MAX_CAMS);
 }
+// 보기 링크: #v=코드 또는 #v=코드,코드,… (여러 대). 앱 전용 주소 정보는 빼고 보낸다
+const viewLink = codes => (QS.get('peerhost') ? location.origin + location.pathname + '?peerhost=' + QS.get('peerhost') : SALPIM_SITE) + '#v=' + codes.join(',');
+function linkCodes(hash) {
+  const m = (hash.match(/v=([^&]+)/) || [])[1] || '';
+  let t = m; try { t = decodeURIComponent(m); } catch {}   // 메신저가 쉼표를 %2C로 바꾸기도 한다
+  return [...new Set(t.split(',').map(cleanCode).filter(c => c.length === 8))].slice(0, MAX_CAMS);
+}
+async function sendLink(title, text, url) {
+  try { if (navigator.share && !IS_DESKTOP) { await navigator.share({ title, text, url }); return; } } catch { return; }
+  try { await navigator.clipboard.writeText(url); alert('링크를 복사했습니다.\n' + url); } catch { prompt('이 링크를 보는 기기로 보내세요', url); }
+}
 // 카메라 이름: 보는 기기에서 붙인 이름 > 카메라 기기가 알려준 이름 > 코드 앞 4자리
 const camNick = code => String(store.get('camNames', {})[code] || '');
 function setCamNick(code, name) {
@@ -1108,10 +1139,27 @@ function renderDiag(box, d, errName, onRetry) {
     renderDiag($('#envWarn'), { msg: '연결 라이브러리를 불러오지 못했습니다.', steps: ['인터넷 연결을 확인하고 새로고침하세요.'] }, '');
   }
 
-  const hashCode = cleanCode((location.hash.match(/v=([^&]+)/) || [])[1]);
-  $('#codeIn').value = hashCode && !savedViewCodes().includes(hashCode) ? hashCode : '';
-  if (hashCode && savedViewCodes().includes(hashCode) && !pickedViewCodes().includes(hashCode)) $('#codeIn').value = hashCode;   // 링크로 연 카메라는 체크 안 해 둔 것이라도 보여준다
-  if (hashCode) { $('#joinCard').hidden = false; }
+  // 보기 링크로 열었으면: 한 대는 코드 칸에 채우고, 여러 대는 버튼 하나로 모두 연결
+  let linked = [];
+  const readLink = () => {
+    const codes = linkCodes(location.hash), picked = pickedViewCodes(), fresh = codes.filter(c => !picked.includes(c));
+    linked = codes.length > 1 && fresh.length ? codes : [];
+    $('#codeIn').value = codes.length === 1 && fresh.length ? codes[0] : '';   // 링크로 연 카메라는 체크 안 해 둔 것이라도 보여준다
+    $('#joinBtn').textContent = linked.length ? `링크로 받은 카메라 ${linked.length}대 보기` : '연결하기';
+    if (codes.length) $('#joinCard').hidden = false;
+  };
+  readLink();
+  window.addEventListener('hashchange', () => { if (!View.running && !Cam.running) readLink(); });   // 이미 열어 둔 살핌 탭에 링크를 붙여 넣은 경우
+  if (IS_DESKTOP) {   // 컴퓨터는 대개 보는 기기: 보기를 맨 위에, 코드 칸은 바로 펼쳐 둔다
+    $('#pickViewT').textContent = '🖥️ 이 컴퓨터로 보기';
+    $('#pickCam').before($('#pickView'), $('#joinCard'), $('#pcCard'));
+    $('#joinCard').hidden = false;
+    $('#pcCard').hidden = false;
+    let ask = null;
+    window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); ask = e; $('#pcInstall').hidden = false; });
+    window.addEventListener('appinstalled', () => { $('#pcInstall').hidden = true; });
+    $('#pcInstall').onclick = async () => { const e = ask; if (!e) return; ask = null; $('#pcInstall').hidden = true; try { await e.prompt(); } catch {} };   // 한 번 물은 뒤 취소하면 브라우저가 다시 허락할 때 버튼이 돌아온다
+  }
   refreshHomeSaved();
   $('#openSaved').onclick = () => View.start('');
 
@@ -1120,6 +1168,7 @@ function renderDiag(box, d, errName, onRetry) {
   $('#codeIn').oninput = e => { e.target.value = cleanCode(e.target.value); $('#joinErr').textContent = ''; };
   $('#joinBtn').onclick = () => {
     const c = cleanCode($('#codeIn').value);
+    if (!c && linked.length) { const l = linked; linked = []; $('#joinBtn').textContent = '연결하기'; View.start(l); return; }
     if (!c && pickedViewCodes().length) { View.start(''); return; }
     if (!c && savedViewCodes().length) { $('#joinErr').textContent = '볼 카메라를 체크하거나 코드를 입력하세요.'; return; }
     if (c.length !== 8) { $('#joinErr').textContent = '코드는 8자리입니다.'; return; }
@@ -1762,11 +1811,7 @@ $('#dimBtn').onclick = () => { $('#dim').hidden = false; };
 $('#dim').onclick = () => { $('#dim').hidden = true; Cam.armAutoDim(); };
 $('#cam').addEventListener('pointerdown', () => { if (Cam.ac?.state === 'suspended') Cam.ac.resume().catch(() => {}); }, { passive: true });
 for (const ev of ['pointerdown', 'scroll']) $('#cam').addEventListener(ev, () => Cam.running && Cam.armAutoDim(), { passive: true });
-$('#shareLink').onclick = async () => {
-  const url = location.origin + location.pathname + location.search + '#v=' + Cam.code;
-  try { if (navigator.share) { await navigator.share({ title: '살핌 모니터', text: `${Cam.name()} 카메라 보기 링크`, url }); return; } } catch { return; }
-  try { await navigator.clipboard.writeText(url); alert('링크를 복사했습니다.\n' + url); } catch { prompt('이 링크를 보는 기기로 보내세요', url); }
-};
+$('#shareLink').onclick = () => sendLink('살핌 모니터', `${Cam.name()} 카메라 보기 링크`, viewLink([Cam.code]));
 
 /* ============================================================
    뷰어 — 카메라 여러 대를 한 화면에 나눠 보기
@@ -1807,8 +1852,8 @@ const View = {
   },
 
   start(code) {
-    const codes = pickedViewCodes();
-    if (code && !codes.includes(code)) codes.unshift(code);
+    const want = [].concat(code || []), codes = [...want, ...pickedViewCodes().filter(c => !want.includes(c))];   // 링크로 여러 대를 받기도 한다
+    code = want[0] || '';
     show('view'); this.running = true;
     setStatus($('#viewDot'), $('#viewStatus'), 'wait', '준비 중…');
     try { this.audioCtx = new AudioContext(); } catch {}
@@ -1825,6 +1870,7 @@ const View = {
     this.registerSW();
     this.connectPeer();
     this.watchdog = setInterval(() => this.checkAlive(), 3000);
+    $('#otherBox').hidden = true;
     this.syncAlertVibe();
     NATIVE?.setWatching('view');   // 앱: 화면이 꺼져도 연결·알림 유지 (직접 끝낼 때까지)
     diag(`보기 시작 (버전 ${APP_VER}${NATIVE ? ', 앱' : ', 브라우저'}, 알림 ${notiGranted() ? '허용' : '꺼짐'})`); this.lastAlive = 0;
@@ -1877,6 +1923,23 @@ const View = {
     return L;
   },
 
+  // 다른 기기(컴퓨터·폰)에서도 보기: 지금 보는 카메라들의 링크와 코드
+  renderOther() {
+    const box = $('#otherBox'), on = !box.hidden && this.links.size > 0;
+    if (!this.links.size) box.hidden = true;
+    const t = IS_DESKTOP ? '📱 다른 기기에서도 보기' : '🖥️ 컴퓨터에서도 보기';
+    $('#otherBtn').textContent = on ? '접기' : t;
+    if (!on) return;
+    $('#otherTitle').textContent = t;
+    $('#otherUrl').textContent = SALPIM_SITE.replace(/^https:\/\/|\/$/g, '');
+    const list = $('#otherCodes'); list.textContent = '';
+    for (const L of this.links.values()) {
+      const row = document.createElement('div'), c = document.createElement('b');
+      c.textContent = L.code; c.style.letterSpacing = '.12em';
+      row.append(this.camLabel(L) + ' 코드 ', c); list.append(row);
+    }
+  },
+
   removeLink(code) {
     const L = this.links.get(code); if (!L) return;
     if (this.zoneEdit?.L === L) this.endZoneEdit();
@@ -1897,6 +1960,8 @@ const View = {
     $('#stage').className = 'grid n' + Math.min(n, 4) + (n > 1 ? ' multi' : '') + (this.solo && n > 1 ? ' solo' : '') + (this.bright ? ' bright' : '');
     $('#selNote').hidden = n < 2;
     $('#emptyNote').hidden = n > 0;
+    $('#otherBtn').hidden = !n;
+    this.renderOther();
     $('#cfgFor').textContent = n > 1 && this.L ? '· ' + this.camLabel(this.L) : '';
     for (const L of this.links.values()) {
       L.$('.texp').hidden = n < 2;
@@ -2381,7 +2446,7 @@ const View = {
     const listen = !!this.local.listen;
     const pip = !!document.pictureInPictureElement;
     const rows = [
-      [noti, noti ? '휴대폰 알림 허용됨'
+      [noti, noti ? (IS_DESKTOP ? '컴퓨터 알림 허용됨' : '휴대폰 알림 허용됨')
         : IS_IOS && !IS_STANDALONE ? '📲 홈 화면에 추가한 아이콘으로 열어 주세요'
         : '🔔 알림 켜기를 눌러 주세요',
         IS_IOS && !IS_STANDALONE ? '아이폰·아이패드는 사파리 공유 버튼 → 홈 화면에 추가 한 앱에서만 알림을 받을 수 있습니다'
@@ -2667,6 +2732,8 @@ const View = {
 };
 
 $('#viewStop').onclick = () => View.stop();
+$('#otherBtn').onclick = () => { $('#otherBox').hidden = !$('#otherBox').hidden; View.renderOther(); };
+$('#otherShare').onclick = () => sendLink('살핌 모니터', '살핌 카메라 보기 링크', viewLink([...View.links.keys()]));
 $('#addCamBtn').onclick = () => View.openAdd();
 $('#zoneEditBtn').onclick = () => View.startZoneEdit();
 $('#ringBtn').onclick = () => View.ring();
